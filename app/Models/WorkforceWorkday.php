@@ -64,6 +64,11 @@ class WorkforceWorkday extends Model
         return $this->hasMany(WorkforcePunchEvent::class, 'workday_id');
     }
 
+    public function corrections(): HasMany
+    {
+        return $this->hasMany(WorkforcePunchCorrection::class, 'workday_id');
+    }
+
     public function isOpen(): bool
     {
         return in_array($this->status, ['working', 'on_break'], true);

@@ -295,6 +295,12 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     // Workforce admin
     Route::get('/workforce/workdays', [\App\Http\Controllers\Workforce\WorkdayAdminController::class, 'index'])->name('workforce.workdays.index');
     Route::get('/workforce/workdays/{workday}', [\App\Http\Controllers\Workforce\WorkdayAdminController::class, 'show'])->name('workforce.workdays.show');
+    Route::get('/workforce/corrections', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'index'])->name('workforce.corrections.index');
+    Route::get('/workforce/workdays/{workday}/corrections/create', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'create'])->name('workforce.corrections.create');
+    Route::post('/workforce/workdays/{workday}/corrections', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'store'])->name('workforce.corrections.store');
+    Route::get('/workforce/corrections/{correction}', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'show'])->name('workforce.corrections.show');
+    Route::post('/workforce/corrections/{correction}/approve', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'approve'])->name('workforce.corrections.approve');
+    Route::post('/workforce/corrections/{correction}/reject', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'reject'])->name('workforce.corrections.reject');
     Route::get('/workforce/devices', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'index'])->name('workforce.admin.devices');
     Route::post('/workforce/devices', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'store'])->name('workforce.admin.devices.store');
     Route::post('/workforce/devices/{device}/revoke', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'revoke'])->name('workforce.admin.devices.revoke');

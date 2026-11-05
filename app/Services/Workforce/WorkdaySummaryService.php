@@ -107,6 +107,74 @@ final class WorkdaySummaryService
     }
 
     /**
+     * Resumen a partir de la secuencia efectiva (originales + correcciones aprobadas).
+     *
+     * @param  list<array{type: string, at: CarbonImmutable, sync_status: string, clock_anomaly?: bool}>  $effectiveEvents
+     */
+    public function summarizeEffective(
+        WorkforceWorkday $workday,
+        array $effectiveEvents,
+        ?string $derivedStatus = null,
+    ): array {
+        $countable = collect($effectiveEvents)
+            ->filter(fn (array $e) => in_array(
+                $e['sync_status'],
+                [PunchSyncStatus::ACCEPTED, PunchSyncStatus::PENDING_REVIEW],
+                true
+            ))
+            ->sortBy(fn (array $e) => $e['at']->timestamp)
+            ->values();
+
+        $clockIn = $this->firstAtOfType($countable, PunchType::CLOCK_IN);
+        $clockOut = $this->lastAtOfType($countable, PunchType::CLOCK_OUT);
+        $breaks = $this->breakIntervalsFromArrays($countable);
+
+        $proxy = clone $workday;
+        if ($derivedStatus) {
+            $proxy->status = $derivedStatus;
+            if ($derivedStatus === WorkdayStatus::CLOSED && $clockOut) {
+                $proxy->closed_at = $clockOut;
+            }
+        }
+
+        $workedSeconds = $this->computeWorkedSeconds($clockIn, $clockOut, $breaks, $proxy);
+        $isIncomplete = $this->isIncomplete($proxy, $clockIn, $clockOut, $breaks);
+        $hasOpenBreak = $this->hasOpenBreak($breaks);
+        $hasPendingReview = $countable->contains(
+            fn (array $e) => ($e['sync_status'] ?? '') === PunchSyncStatus::PENDING_REVIEW
+        );
+        $hasAnomaly = $countable->contains(fn (array $e) => (bool) ($e['clock_anomaly'] ?? false));
+        $isProvisional = $isIncomplete || $hasPendingReview || $hasAnomaly || $hasOpenBreak;
+
+        return [
+            'clock_in' => $clockIn,
+            'clock_out' => $clockOut,
+            'breaks' => $breaks,
+            'breaks_label' => $this->formatBreaksLabel($breaks),
+            'worked_seconds' => $workedSeconds,
+            'worked_hours_label' => $this->formatDuration($workedSeconds),
+            'is_incomplete' => $isIncomplete,
+            'has_open_break' => $hasOpenBreak,
+            'has_pending_review' => $hasPendingReview,
+            'has_rejected' => false,
+            'has_anomaly' => $hasAnomaly,
+            'is_provisional' => $isProvisional,
+            'incidents' => $this->buildIncidents(
+                $proxy,
+                $clockIn,
+                $clockOut,
+                $hasOpenBreak,
+                $hasPendingReview,
+                $hasAnomaly,
+                false,
+                $isIncomplete,
+            ),
+            'status_label' => $this->statusLabel($proxy, $isIncomplete),
+            'countable_events' => $countable,
+        ];
+    }
+
+    /**
      * @param  Collection<int, WorkforcePunchEvent>  $events
      */
     private function firstOfType(Collection $events, string $type): ?CarbonImmutable
@@ -131,6 +199,26 @@ final class WorkdaySummaryService
     }
 
     /**
+     * @param  Collection<int, array{type: string, at: CarbonImmutable}>  $events
+     */
+    private function firstAtOfType(Collection $events, string $type): ?CarbonImmutable
+    {
+        $row = $events->first(fn (array $e) => $e['type'] === $type);
+
+        return $row['at'] ?? null;
+    }
+
+    /**
+     * @param  Collection<int, array{type: string, at: CarbonImmutable}>  $events
+     */
+    private function lastAtOfType(Collection $events, string $type): ?CarbonImmutable
+    {
+        $row = $events->last(fn (array $e) => $e['type'] === $type);
+
+        return $row['at'] ?? null;
+    }
+
+    /**
      * @param  Collection<int, WorkforcePunchEvent>  $events
      * @return list<array{start: CarbonImmutable, end: ?CarbonImmutable}>
      */
@@ -146,6 +234,33 @@ final class WorkdaySummaryService
                 $end = CarbonImmutable::instance($event->origin_recorded_at);
                 if ($openStart) {
                     $intervals[] = ['start' => $openStart, 'end' => $end];
+                    $openStart = null;
+                }
+            }
+        }
+
+        if ($openStart) {
+            $intervals[] = ['start' => $openStart, 'end' => null];
+        }
+
+        return $intervals;
+    }
+
+    /**
+     * @param  Collection<int, array{type: string, at: CarbonImmutable}>  $events
+     * @return list<array{start: CarbonImmutable, end: ?CarbonImmutable}>
+     */
+    private function breakIntervalsFromArrays(Collection $events): array
+    {
+        $intervals = [];
+        $openStart = null;
+
+        foreach ($events as $event) {
+            if ($event['type'] === PunchType::BREAK_START) {
+                $openStart = $event['at'];
+            } elseif ($event['type'] === PunchType::BREAK_END) {
+                if ($openStart) {
+                    $intervals[] = ['start' => $openStart, 'end' => $event['at']];
                     $openStart = null;
                 }
             }

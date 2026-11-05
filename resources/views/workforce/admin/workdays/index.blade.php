@@ -15,6 +15,14 @@
                 <h1 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Fichajes y jornadas</h1>
                 <p class="text-sm text-slate-500 dark:text-slate-400">Consulta de jornadas y eventos de fichaje. Los registros originales no se modifican desde aquí.</p>
             </div>
+            <div class="flex flex-wrap gap-2">
+                <a href="{{ route('workforce.corrections.index', ['status' => 'pending']) }}" class="inline-flex items-center gap-2 rounded-xl border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-900/20 px-4 py-2 text-sm font-semibold text-orange-800 dark:text-orange-200 hover:bg-orange-100 dark:hover:bg-orange-900/40">
+                    Correcciones pendientes
+                    @if(($pendingCorrectionsCount ?? 0) > 0)
+                        <span class="rounded-full bg-orange-600 px-2 py-0.5 text-xs text-white">{{ $pendingCorrectionsCount }}</span>
+                    @endif
+                </a>
+            </div>
         </div>
     </header>
 
@@ -136,11 +144,17 @@
                             <div class="flex flex-col gap-0.5">
                                 <span @class([
                                     'font-semibold tabular-nums',
-                                    'text-amber-700 dark:text-amber-300' => $summary['is_provisional'],
-                                    'text-slate-900 dark:text-slate-100' => ! $summary['is_provisional'],
+                                    'text-amber-700 dark:text-amber-300' => $summary['is_provisional'] || ! ($row['hours_consolidated'] ?? false),
+                                    'text-emerald-700 dark:text-emerald-300' => ($row['hours_consolidated'] ?? false),
+                                    'text-slate-900 dark:text-slate-100' => ! $summary['is_provisional'] && ! ($row['hours_consolidated'] ?? false),
                                 ])>{{ $summary['worked_hours_label'] }}</span>
-                                @if($summary['is_provisional'])
+                                @if($row['hours_consolidated'] ?? false)
+                                    <span class="text-[11px] font-medium text-emerald-600 dark:text-emerald-400" title="Secuencia efectiva sin incidencias. No es política laboral definitiva (Fase 4.4).">secuencia corregida</span>
+                                @elseif($summary['is_provisional'])
                                     <span class="text-[11px] font-medium text-amber-600 dark:text-amber-400" title="No definitiva; no usar para horas extras automáticas">provisional</span>
+                                @endif
+                                @if(($row['pending_corrections'] ?? 0) > 0)
+                                    <span class="text-[11px] font-medium text-orange-600 dark:text-orange-400">{{ $row['pending_corrections'] }} corrección(es)</span>
                                 @endif
                             </div>
                         </td>
@@ -183,7 +197,7 @@
     @endif
 
     <p class="text-xs text-slate-500 dark:text-slate-400">
-        Las horas marcadas como provisionales restan descansos completados y no son definitivas: no se usan para calcular horas extras automáticamente. La política laboral se definirá en fases posteriores. No se modifican fichajes desde esta pantalla.
+        «Secuencia corregida» significa sin incidencias abiertas en la capa efectiva; no es el cálculo definitivo de trabajo efectivo (política de descansos: Fase 4.4). Las horas provisionales no se usan para horas extras ni nóminas. Los eventos originales nunca se sobrescriben.
     </p>
 </div>
 @endsection

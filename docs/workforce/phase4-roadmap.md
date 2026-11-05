@@ -1,28 +1,28 @@
 # Workforce · Fase 4 — Roadmap administrativo
 
-Documento de dependencias entre etapas. **Solo la Fase 4.1 está implementada.**
+Documento de dependencias entre etapas. **Fases 4.1 y 4.2 implementadas.**
 
 ## Estado
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
 | 4.1 | Panel fichajes y jornadas (consulta) | Implementada |
-| 4.2 | Incidencias y correcciones auditadas | Pendiente (tabla `workforce_punch_corrections` ya existe) |
+| 4.2 | Incidencias y correcciones auditadas | Implementada (capa efectiva; originales inmutables) |
 | 4.3 | Calendario de horarios y turnos | Pendiente (tabla `workforce_shifts` ya existe, sin UI) |
 | 4.4 | Cálculo automático horas (política laboral) | Pendiente |
 | 4.5 | Horas adicionales + integración progresiva con overtime | Pendiente |
 
 ## Estructuras ya preparadas (sin UI/CRUD)
 
-- `workforce_punch_corrections` → base para 4.2 (amend/void/restore + motivo + actores).
+- `workforce_punch_corrections` → 4.2 activa (insert/amend/void/accept_pending/reject_pending + capa efectiva).
 - `workforce_shifts` → base para 4.3 (turnos planificados por empleado/store).
-- `workforce_audit_logs` → auditoría transversal.
+- `workforce_audit_logs` → auditoría transversal (usada en correcciones).
 - Permisos en `config/permissions.php`:
   - `hr.workforce_punches.view|correct`
   - `hr.workforce_schedules.view|edit`
   - `hr.workforce_reports.export`
 
-## Regla provisional de horas (4.1)
+## Regla provisional de horas (4.1 + capa efectiva 4.2)
 
 `WorkdaySummaryService` calcula horas en **solo lectura**:
 
@@ -31,6 +31,8 @@ Documento de dependencias entre etapas. **Solo la Fase 4.1 está implementada.**
 3. Resta intervalos `break_start`→`break_end` cerrados.
 4. No clasifica horas extras / complementarias.
 5. No escribe en `overtime_records`.
+
+`EffectiveWorkdayService` aplica correcciones aprobadas sin mutar `workforce_punch_events`. Las horas se marcan *consolidadas* solo si la secuencia es válida y no quedan incidencias ni correcciones pendientes.
 
 La política de si un descanso computa como tiempo efectivo se define en 4.4.
 

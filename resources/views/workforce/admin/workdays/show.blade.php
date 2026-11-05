@@ -32,22 +32,32 @@
                     {{ $workday->store?->name }} · {{ $workday->opened_at?->timezone($tz)->format('d/m/Y') }}
                 </p>
             </div>
-            <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap items-center gap-2">
                 <span @class([
                     'rounded-full px-3 py-1 text-xs font-semibold',
                     'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' => $workday->status === 'closed' && ! $summary['is_incomplete'],
                     'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300' => $summary['is_incomplete'],
                     'bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300' => $workday->status === 'working' && ! $summary['is_incomplete'],
                 ])>{{ $summary['status_label'] }}</span>
+                @if($resolved['hours_consolidated'] ?? false)
+                    <span class="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300" title="Sin incidencias abiertas. Política laboral definitiva: Fase 4.4">Secuencia corregida</span>
+                @endif
                 @if($summary['has_pending_review'])
                     <span class="rounded-full bg-orange-50 px-3 py-1 text-xs font-semibold text-orange-700 dark:bg-orange-900/30 dark:text-orange-300">Pendiente de revisión</span>
                 @endif
                 @if($summary['has_open_break'])
                     <span class="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">Descanso sin finalizar</span>
                 @endif
+                @if($canCorrect ?? false)
+                    <a href="{{ route('workforce.corrections.create', $workday) }}" class="rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700">Solicitar corrección</a>
+                @endif
             </div>
         </div>
     </header>
+
+    @if(session('status'))
+        <div class="rounded-xl bg-emerald-50 dark:bg-emerald-900/30 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200 ring-1 ring-emerald-100 dark:ring-emerald-800">{{ session('status') }}</div>
+    @endif
 
     <div class="grid grid-cols-1 gap-4 md:grid-cols-4">
         <div class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
@@ -92,15 +102,99 @@
         </div>
     </div>
 
-    @if(count($summary['incidents']) > 0)
+    @if(count($resolved['pending_incidents'] ?? $summary['incidents']) > 0)
         <div class="rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 p-4 shadow-soft ring-1 ring-amber-100 dark:ring-amber-900/40">
             <h2 class="text-sm font-semibold text-amber-900 dark:text-amber-200">Incidencias detectadas</h2>
             <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-800 dark:text-amber-200/90">
-                @foreach($summary['incidents'] as $incident)
+                @foreach(($resolved['pending_incidents'] ?? $summary['incidents']) as $incident)
                     <li>{{ $incident }}</li>
                 @endforeach
             </ul>
-            <p class="mt-2 text-[11px] text-amber-700/80 dark:text-amber-300/70">Los eventos originales se conservan. No hay corrección desde esta pantalla.</p>
+            <p class="mt-2 text-[11px] text-amber-700/80 dark:text-amber-300/70">Los eventos originales se conservan. Usa «Solicitar corrección» para proponer cambios auditados.</p>
+        </div>
+    @endif
+
+    <div class="overflow-x-auto rounded-2xl bg-white dark:bg-slate-800 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
+        <div class="border-b border-slate-100 dark:border-slate-700 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Secuencia efectiva</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Originales + correcciones aprobadas (sin mutar el historial).</p>
+            </div>
+            @if($resolved['hours_consolidated'] ?? false)
+                <span class="text-xs font-semibold text-emerald-700 dark:text-emerald-300">Secuencia corregida · no definitiva (4.4)</span>
+            @else
+                <span class="text-xs font-semibold text-amber-700 dark:text-amber-300">Horas provisionales</span>
+            @endif
+        </div>
+        <table class="min-w-full text-sm">
+            <thead class="bg-slate-50 dark:bg-slate-900/40 text-left text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                    <th class="px-4 py-3">Hora</th>
+                    <th class="px-4 py-3">Tipo</th>
+                    <th class="px-4 py-3">Origen</th>
+                    <th class="px-4 py-3">Estado</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+                @foreach($resolved['effective_events'] as $ev)
+                    <tr @class(['text-slate-800 dark:text-slate-200', 'opacity-40 line-through' => $ev['voided']])>
+                        <td class="px-4 py-3 tabular-nums">{{ $ev['at']->timezone($tz)->format('d/m/Y H:i:s') }}</td>
+                        <td class="px-4 py-3">
+                            <span @class(['rounded-full px-2 py-0.5 text-xs font-semibold', $typeClasses[$ev['type']] ?? 'bg-slate-100 text-slate-600'])>
+                                {{ $typeLabels[$ev['type']] ?? $ev['type'] }}
+                            </span>
+                        </td>
+                        <td class="px-4 py-3 text-slate-500">
+                            @if($ev['is_virtual'])
+                                Corrección #{{ $ev['correction_id'] }}
+                            @elseif(($ev['source'] ?? '') === 'amend')
+                                Corregido (evento #{{ $ev['punch_event_id'] }})
+                            @else
+                                Evento #{{ $ev['punch_event_id'] }}
+                            @endif
+                        </td>
+                        <td class="px-4 py-3">
+                            @if($ev['voided'])
+                                <span class="text-xs font-semibold text-rose-600">anulado / no cuenta</span>
+                            @else
+                                {{ $ev['sync_status'] }}
+                            @endif
+                        </td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+
+    @if($workday->corrections->isNotEmpty())
+        <div class="overflow-x-auto rounded-2xl bg-white dark:bg-slate-800 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
+            <div class="border-b border-slate-100 dark:border-slate-700 px-4 py-3">
+                <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Historial de correcciones</h2>
+            </div>
+            <table class="min-w-full text-sm">
+                <thead class="bg-slate-50 dark:bg-slate-900/40 text-left text-xs uppercase tracking-wide text-slate-500">
+                    <tr>
+                        <th class="px-4 py-3">Fecha</th>
+                        <th class="px-4 py-3">Tipo</th>
+                        <th class="px-4 py-3">Estado</th>
+                        <th class="px-4 py-3">Solicitante</th>
+                        <th class="px-4 py-3"></th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+                    @foreach($workday->corrections as $corr)
+                        <tr class="text-slate-800 dark:text-slate-200">
+                            <td class="px-4 py-3 tabular-nums">{{ $corr->created_at?->timezone($tz)->format('d/m/Y H:i') }}</td>
+                            <td class="px-4 py-3">{{ $corr->actionLabel() }}</td>
+                            <td class="px-4 py-3">{{ $corr->statusLabel() }}</td>
+                            <td class="px-4 py-3">{{ $corr->requester?->name ?? '—' }}</td>
+                            <td class="px-4 py-3 text-right">
+                                <a href="{{ route('workforce.corrections.show', $corr) }}" class="text-sm font-semibold text-brand-700 dark:text-brand-400 hover:underline">Ver</a>
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
         </div>
     @endif
 

@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Workforce;
 use App\Http\Controllers\Concerns\EnforcesStoreScope;
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
+use App\Models\WorkforcePunchCorrection;
 use App\Models\WorkforceWorkday;
-use App\Services\Workforce\WorkdaySummaryService;
+use App\Services\Workforce\EffectiveWorkdayService;
+use App\Workforce\CorrectionStatus;
 use App\Workforce\PunchSyncStatus;
 use App\Workforce\WorkdayStatus;
 use Carbon\CarbonImmutable;
@@ -18,7 +20,7 @@ class WorkdayAdminController extends Controller
     use EnforcesStoreScope;
 
     public function __construct(
-        private readonly WorkdaySummaryService $summaries,
+        private readonly EffectiveWorkdayService $effective,
     ) {
         $this->middleware('permission:hr.workforce_punches.view');
     }
@@ -37,6 +39,7 @@ class WorkdayAdminController extends Controller
                 'employee:id,full_name',
                 'store:id,name',
                 'punchEvents' => fn ($q) => $q->orderBy('origin_recorded_at')->orderBy('id'),
+                'corrections',
             ])
             ->orderByDesc('opened_at')
             ->orderByDesc('id');
@@ -71,11 +74,14 @@ class WorkdayAdminController extends Controller
         $workdays = $query->paginate(30)->withQueryString();
 
         $rows = $workdays->getCollection()->map(function (WorkforceWorkday $workday) {
-            $summary = $this->summaries->summarize($workday);
+            $resolved = $this->effective->resolve($workday);
+            $summary = $resolved['effective_summary'];
 
             return [
                 'workday' => $workday,
                 'summary' => $summary,
+                'hours_consolidated' => $resolved['hours_consolidated'],
+                'pending_corrections' => $resolved['pending_corrections']->count(),
             ];
         });
 
@@ -88,12 +94,16 @@ class WorkdayAdminController extends Controller
             ->limit(500)
             ->get(['id', 'full_name']);
 
+        $pendingCorrectionsCount = $this->pendingCorrectionsCount($storeId);
+
         return view('workforce.admin.workdays.index', [
             'workdays' => $workdays,
             'rows' => $rows,
             'stores' => $stores,
             'employees' => $employees,
             'indicators' => $this->buildIndicators($storeId),
+            'pendingCorrectionsCount' => $pendingCorrectionsCount,
+            'canCorrect' => auth()->user()?->hasPermission('hr.workforce_punches.correct') ?? false,
             'filters' => [
                 'store_id' => $storeId,
                 'employee_id' => $employeeId,
@@ -113,23 +123,35 @@ class WorkdayAdminController extends Controller
                 'store',
                 'device',
                 'punchEvents' => fn ($q) => $q->orderBy('origin_recorded_at')->orderBy('id'),
+                'corrections' => fn ($q) => $q->orderByDesc('id'),
+                'corrections.requester:id,name',
+                'corrections.reviewer:id,name',
             ])
             ->findOrFail($workday);
 
         $this->authorizeStoreAccess((int) $model->store_id);
 
-        $summary = $this->summaries->summarize($model);
+        $resolved = $this->effective->resolve($model);
 
         return view('workforce.admin.workdays.show', [
             'workday' => $model,
-            'summary' => $summary,
+            'summary' => $resolved['effective_summary'],
+            'originalSummary' => $resolved['original_summary'],
+            'resolved' => $resolved,
+            'canCorrect' => auth()->user()?->hasPermission('hr.workforce_punches.correct') ?? false,
         ]);
     }
 
+    private function pendingCorrectionsCount(?int $storeId): int
+    {
+        $query = WorkforcePunchCorrection::query()
+            ->where('status', CorrectionStatus::PENDING);
+        $this->scopeStoreForCurrentUser($query, 'store_id', $storeId);
+
+        return $query->count();
+    }
+
     /**
-     * Indicadores de resumen (agregados, sin N+1).
-     * Respetan empresa (BelongsToCompany) y establecimientos autorizados / filtro store_id.
-     *
      * @return array{
      *   working_now: int,
      *   on_break: int,

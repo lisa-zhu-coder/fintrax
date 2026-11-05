@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Services\Workforce\PinService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
@@ -17,7 +18,7 @@ class PinAdminController extends Controller
         $this->middleware('permission:hr.workforce_pins.manage');
     }
 
-    public function store(Request $request, Employee $employee): JsonResponse
+    public function store(Request $request, Employee $employee): JsonResponse|RedirectResponse
     {
         $validated = $request->validate([
             'store_id' => 'required|exists:stores,id',

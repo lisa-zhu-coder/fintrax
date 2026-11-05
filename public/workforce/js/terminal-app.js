@@ -4,7 +4,7 @@
  */
 (function () {
   const state = {
-    screen: 'loading', // loading | activate | home | pin | choice | message
+    screen: 'loading', // loading | activate | home | pin | choice | confirm | message
     online: false,
     pending: 0,
     bootstrap: null,
@@ -13,16 +13,93 @@
     choiceToken: null,
     busy: false,
     flash: null,
+    confirm: null,
   };
+
+  let clockTimer = null;
+  let flashTimer = null;
+  let confirmTimer = null;
+
+  const WEEKDAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  const MONTHS = [
+    'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+  ];
 
   const el = (id) => document.getElementById(id);
 
-  function applyTheme(theme) {
-    const t = theme || 'system';
+  const THEME_KEY = 'workforce_theme';
+
+  function logoUrl() {
+    return (window.WORKFORCE_CONFIG && window.WORKFORCE_CONFIG.logoUrl)
+      || '/workforce/icons/fintrax-logo.svg';
+  }
+
+  function brandMarkHtml({ large = false, centered = false } = {}) {
+    const sizeClass = large ? ' wf-logo-lg' : '';
+    const mark = `
+      <div class="wf-identity">
+        <img class="wf-logo${sizeClass}" src="${escapeHtml(logoUrl())}" alt="Fintrax" width="48" height="48" decoding="async"/>
+        <div class="wf-identity-text">
+          <div class="wf-brand">Fintrax</div>
+          <div class="wf-tagline">Control horario</div>
+        </div>
+      </div>`;
+    return centered ? `<div class="wf-identity-center">${mark}</div>` : mark;
+  }
+
+  function iconCoffee() {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 8h13v7a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8z"/><path d="M16 9h2.5a2.5 2.5 0 0 1 0 5H16"/><path d="M7 3v2M11 3v2M15 3v2" stroke-linecap="round"/></svg>`;
+  }
+
+  function iconCheckCircle() {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
+  function readStoredTheme() {
+    const t = localStorage.getItem(THEME_KEY);
+    return t === 'light' || t === 'dark' || t === 'system' ? t : null;
+  }
+
+  function resolveTheme(fallback) {
+    return readStoredTheme() || fallback || 'system';
+  }
+
+  function applyTheme(theme, { persist = true } = {}) {
+    const t = theme === 'light' || theme === 'dark' || theme === 'system' ? theme : 'system';
     const dark =
       t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.classList.toggle('dark', dark);
-    localStorage.setItem('workforce_theme', t);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', dark ? '#0f172a' : '#25AD9F');
+    if (persist) localStorage.setItem(THEME_KEY, t);
+    document.querySelectorAll('.wf-theme-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.theme === t);
+      btn.setAttribute('aria-pressed', btn.dataset.theme === t ? 'true' : 'false');
+    });
+  }
+
+  function setTheme(theme) {
+    applyTheme(theme, { persist: true });
+  }
+
+  function themeSwitcherHtml() {
+    const current = resolveTheme('system');
+    const opts = [
+      { id: 'light', title: 'Modo día', path: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" stroke-linecap="round"/>' },
+      { id: 'dark', title: 'Modo noche', path: '<path d="M21 14.5A8.5 8.5 0 0 1 9.5 3 7 7 0 1 0 21 14.5z"/>' },
+      { id: 'system', title: 'Seguir sistema', path: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4" stroke-linecap="round"/>' },
+    ];
+    return `<div class="wf-theme" role="group" aria-label="Tema del terminal">${opts.map((o) => `
+      <button type="button" class="wf-theme-btn${current === o.id ? ' active' : ''}" data-theme="${o.id}" title="${o.title}" aria-label="${o.title}" aria-pressed="${current === o.id ? 'true' : 'false'}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">${o.path}</svg>
+      </button>`).join('')}</div>`;
+  }
+
+  function bindThemeSwitcher(rootEl) {
+    (rootEl || document).querySelectorAll('.wf-theme-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setTheme(btn.dataset.theme));
+    });
   }
 
   function uuid() {
@@ -34,10 +111,72 @@
     });
   }
 
+  function formatTimeHm(date) {
+    return date.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+
+  function formatDateEs(date) {
+    return `${WEEKDAYS[date.getDay()]}, ${date.getDate()} de ${MONTHS[date.getMonth()]} de ${date.getFullYear()}`;
+  }
+
+  function confirmMessage(type) {
+    switch (type) {
+      case 'clock_in':
+        return 'Entrada registrada correctamente';
+      case 'break_start':
+        return 'Inicio del descanso registrado';
+      case 'break_end':
+        return 'Regreso del descanso registrado';
+      case 'clock_out':
+        return 'Salida registrada correctamente';
+      default:
+        return 'Fichaje registrado correctamente';
+    }
+  }
+
+  /** Hora confirmada por Laravel (server_received_at); no reloj nuevo del dispositivo. */
+  function confirmedPunchTime(data, clientRecordedAt) {
+    if (data && data.server_received_at) {
+      const parsed = new Date(data.server_received_at);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    if (clientRecordedAt instanceof Date && !Number.isNaN(clientRecordedAt.getTime())) {
+      return clientRecordedAt;
+    }
+    return null;
+  }
+
   function setFlash(type, text) {
     state.flash = { type, text };
+    if (flashTimer) clearTimeout(flashTimer);
     render();
-    if (text) setTimeout(() => { state.flash = null; render(); }, 5000);
+    if (text) {
+      flashTimer = setTimeout(() => {
+        state.flash = null;
+        flashTimer = null;
+        render();
+      }, 5000);
+    }
+  }
+
+  function showConfirm(type, at) {
+    if (confirmTimer) clearTimeout(confirmTimer);
+    state.flash = null;
+    const when = at instanceof Date && !Number.isNaN(at.getTime()) ? at : null;
+    state.confirm = {
+      message: confirmMessage(type),
+      time: when ? formatTimeHm(when) : '--:--',
+    };
+    state.busy = true; // bloquear interacción durante la confirmación
+    state.screen = 'confirm';
+    render();
+    confirmTimer = setTimeout(() => {
+      state.confirm = null;
+      confirmTimer = null;
+      state.busy = false;
+      state.screen = 'home';
+      render();
+    }, 3000);
   }
 
   function clearPinMemory() {
@@ -57,16 +196,17 @@
     await WorkforceDB.requestPersistentStorage();
     const auth = await WorkforceDB.loadAuth();
     if (!auth?.token) {
+      applyTheme(resolveTheme('system'));
       state.screen = 'activate';
       render();
       return;
     }
-    applyTheme(auth.device?.theme || 'system');
+    applyTheme(resolveTheme(auth.device?.theme || 'system'));
     const boot = await WorkforceSync.probeOnline();
     state.online = !!boot;
     if (boot) {
       state.bootstrap = boot;
-      applyTheme(boot.device?.theme || auth.device?.theme || 'system');
+      applyTheme(resolveTheme(boot.device?.theme || auth.device?.theme || 'system'));
       await WorkforceSync.syncPending();
     } else {
       const cached = await WorkforceDB.getMeta('bootstrap');
@@ -83,8 +223,12 @@
         state.bootstrap = boot2;
         await WorkforceSync.syncPending();
       }
+      const prevPending = state.pending;
       await refreshPending();
-      if (state.screen === 'home') renderChrome();
+      if (state.screen === 'home') {
+        if (prevPending !== state.pending) render();
+        else renderChrome();
+      }
     });
     window.addEventListener('online', async () => {
       const boot2 = await WorkforceSync.probeOnline();
@@ -95,21 +239,24 @@
     });
   }
 
+  function tickClocks() {
+    const now = new Date();
+    const hm = formatTimeHm(now);
+    const dateEs = formatDateEs(now);
+    const clock = el('wf-clock');
+    const date = el('wf-date');
+    const choiceClock = el('wf-choice-clock');
+    const choiceDate = el('wf-choice-date');
+    if (clock) clock.textContent = hm;
+    if (date) date.textContent = dateEs;
+    if (choiceClock) choiceClock.textContent = hm;
+    if (choiceDate) choiceDate.textContent = dateEs;
+  }
+
   function startClock() {
-    const tick = () => {
-      const clock = el('wf-clock');
-      const date = el('wf-date');
-      if (!clock) return;
-      const now = new Date();
-      clock.textContent = now.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      if (date) {
-        date.textContent = now.toLocaleDateString('es-ES', {
-          weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-        });
-      }
-    };
-    tick();
-    setInterval(tick, 1000);
+    if (clockTimer) return;
+    tickClocks();
+    clockTimer = setInterval(tickClocks, 1000);
   }
 
   async function activate() {
@@ -120,7 +267,8 @@
     try {
       const res = await fetch(WorkforceSync.apiBase() + '/devices/activate', {
         method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        headers: WorkforceSync.csrfHeaders(),
+        credentials: 'same-origin',
         body: JSON.stringify({ activation_code: code, device_uid: navigator.userAgent.slice(0, 120) }),
       });
       const data = await res.json();
@@ -131,7 +279,7 @@
         return;
       }
       await WorkforceDB.saveAuth(data.token, data.device);
-      applyTheme(data.device?.theme || 'system');
+      applyTheme(resolveTheme(data.device?.theme || 'system'));
       state.bootstrap = {
         store: data.device?.store,
         device: data.device,
@@ -196,6 +344,7 @@
     state.busy = true;
     render();
     const pinSnapshot = state.pin;
+    const recordedAt = new Date();
     try {
       const headers = await WorkforceSync.authHeaders();
       const body = {
@@ -203,14 +352,14 @@
         pin: pinSnapshot,
         idempotency_key: uuid(),
         uuid: uuid(),
-        client_recorded_at: new Date().toISOString(),
+        client_recorded_at: recordedAt.toISOString(),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        utc_offset_minutes: -new Date().getTimezoneOffset(),
+        utc_offset_minutes: -recordedAt.getTimezoneOffset(),
       };
       // Borrar PIN de memoria en cuanto se envía
       state.pin = '';
       const res = await fetch(WorkforceSync.apiBase() + '/punches', {
-        method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store',
+        method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store', credentials: 'same-origin',
       });
       const data = await res.json();
       if (data.requires_choice) {
@@ -220,12 +369,13 @@
         render();
         return;
       }
-      handlePunchResult(data, res.status);
+      handlePunchResult(data, recordedAt);
     } catch (e) {
       setFlash('error', state.bootstrap?.messages?.sync_error || 'Error de sincronización.');
       state.screen = 'home';
     }
     clearPinMemory();
+    if (state.screen === 'confirm') return;
     state.busy = false;
     if (state.screen === 'pin') state.screen = 'home';
     render();
@@ -235,6 +385,7 @@
     if (state.busy || !state.choiceToken) return;
     state.busy = true;
     render();
+    const recordedAt = new Date();
     try {
       const headers = await WorkforceSync.authHeaders();
       const body = {
@@ -242,31 +393,32 @@
         choice_token: state.choiceToken,
         idempotency_key: uuid(),
         uuid: uuid(),
-        client_recorded_at: new Date().toISOString(),
+        client_recorded_at: recordedAt.toISOString(),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        utc_offset_minutes: -new Date().getTimezoneOffset(),
+        utc_offset_minutes: -recordedAt.getTimezoneOffset(),
       };
       const res = await fetch(WorkforceSync.apiBase() + '/punches', {
-        method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store',
+        method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store', credentials: 'same-origin',
       });
       const data = await res.json();
-      handlePunchResult(data, res.status);
+      handlePunchResult(data, recordedAt);
     } catch (e) {
       setFlash('error', 'Error de sincronización.');
+      state.screen = 'home';
     }
     clearPinMemory();
+    if (state.screen === 'confirm') return;
     state.busy = false;
     state.screen = 'home';
     render();
   }
 
-  function handlePunchResult(data) {
+  function handlePunchResult(data, recordedAt) {
     if (data.ok) {
-      const msg = data.message || state.bootstrap?.messages?.synced || 'Fichaje registrado y sincronizado.';
-      setFlash('ok', msg);
-    } else {
-      setFlash('error', data.message || data.rejection_message || 'PIN incorrecto.');
+      showConfirm(data.type, confirmedPunchTime(data, recordedAt));
+      return;
     }
+    setFlash('error', data.message || data.rejection_message || 'PIN incorrecto.');
     state.screen = 'home';
   }
 
@@ -298,40 +450,38 @@
 
   function renderChrome() {
     const status = el('wf-conn');
-    const pend = el('wf-pending');
     if (status) {
       status.textContent = state.online ? 'En línea' : 'Sin conexión';
       status.className = 'wf-pill ' + (state.online ? 'wf-pill-ok' : 'wf-pill-off');
     }
-    if (pend) {
-      if (state.pending > 0) {
-        pend.hidden = false;
-        pend.textContent = state.pending + ' pendiente' + (state.pending === 1 ? '' : 's');
-      } else {
-        pend.hidden = true;
-      }
-    }
+  }
+
+  function flashHtml() {
+    return state.flash
+      ? `<div class="wf-flash wf-flash-${state.flash.type}" role="status">${escapeHtml(state.flash.text)}</div>`
+      : '';
   }
 
   function render() {
     const root = el('wf-root');
     if (!root) return;
-    const flash = state.flash
-      ? `<div class="wf-flash wf-flash-${state.flash.type}" role="status">${escapeHtml(state.flash.text)}</div>`
-      : '';
+    const flash = flashHtml();
+    root.classList.toggle('wf-centered', state.screen !== 'home');
 
     if (state.screen === 'activate') {
       root.innerHTML = `
         ${flash}
         <div class="wf-card max-w-lg mx-auto">
-          <div class="wf-brand">Fintrax</div>
-          <p class="wf-sub">Activación del terminal</p>
+          ${brandMarkHtml({ large: true, centered: true })}
+          <p class="wf-sub text-center">Activación del terminal</p>
           <label class="wf-label">Código de activación</label>
           <input id="wf-activation-code" class="wf-input" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX" ${state.busy ? 'disabled' : ''}/>
           <button type="button" class="wf-btn wf-btn-primary mt-4 w-full" id="wf-btn-activate" ${state.busy ? 'disabled' : ''}>Activar iPad</button>
           <p class="wf-hint mt-4">Solicita el código a un administrador de Fintrax. No uses credenciales personales.</p>
+          <div class="wf-theme-row">${themeSwitcherHtml()}</div>
         </div>`;
       el('wf-btn-activate')?.addEventListener('click', activate);
+      bindThemeSwitcher(root);
       return;
     }
 
@@ -339,9 +489,10 @@
       const title = state.intent === 'arrival' ? 'Llegada' : 'Salida';
       root.innerHTML = `
         ${flash}
-        <div class="wf-card max-w-md mx-auto">
-          <div class="wf-brand text-lg">${escapeHtml(title)}</div>
-          <p class="wf-sub">${escapeHtml(storeName())}</p>
+        <div class="wf-card wf-pin-card">
+          ${brandMarkHtml({ centered: true })}
+          <h1 class="wf-screen-title">${escapeHtml(title)}</h1>
+          <p class="wf-sub text-center">${escapeHtml(storeName())}</p>
           <div class="wf-dots" aria-hidden="true">
             <span id="wf-dot-0" class="wf-dot"></span>
             <span id="wf-dot-1" class="wf-dot"></span>
@@ -351,11 +502,11 @@
           <div class="wf-pad" role="group" aria-label="Teclado PIN">
             ${[1,2,3,4,5,6,7,8,9,'',0,'⌫'].map((k) => {
               if (k === '') return '<div></div>';
-              if (k === '⌫') return `<button type="button" class="wf-key" data-back="1" ${state.busy?'disabled':''}>⌫</button>`;
+              if (k === '⌫') return `<button type="button" class="wf-key" data-back="1" aria-label="Borrar" ${state.busy?'disabled':''}>⌫</button>`;
               return `<button type="button" class="wf-key" data-digit="${k}" ${state.busy?'disabled':''}>${k}</button>`;
             }).join('')}
           </div>
-          <button type="button" class="wf-btn wf-btn-ghost mt-4 w-full" id="wf-pin-cancel" ${state.busy?'disabled':''}>Cancelar</button>
+          <button type="button" class="wf-btn wf-btn-ghost w-full" id="wf-pin-cancel" ${state.busy?'disabled':''}>Cancelar</button>
         </div>`;
       root.querySelectorAll('[data-digit]').forEach((b) => b.addEventListener('click', () => pinDigit(b.dataset.digit)));
       root.querySelector('[data-back]')?.addEventListener('click', pinBackspace);
@@ -366,55 +517,93 @@
 
     if (state.screen === 'choice') {
       const m = state.bootstrap?.messages || {};
+      const breakLabel = m.choice_break || 'Me voy al descanso';
+      const endLabel = m.choice_end || 'He acabado mi turno';
       root.innerHTML = `
         ${flash}
-        <div class="wf-card max-w-lg mx-auto">
-          <div class="wf-brand text-lg">¿Cómo sales?</div>
-          <p class="wf-sub">${escapeHtml(storeName())}</p>
-          <button type="button" class="wf-btn wf-btn-primary w-full mt-4" id="wf-choice-break" ${state.busy?'disabled':''}>
-            ${escapeHtml(m.choice_break || 'Me voy al descanso')}
-          </button>
-          <button type="button" class="wf-btn wf-btn-secondary w-full mt-3" id="wf-choice-end" ${state.busy?'disabled':''}>
-            ${escapeHtml(m.choice_end || 'He acabado mi turno')}
-          </button>
+        <div class="wf-card max-w-2xl mx-auto">
+          ${brandMarkHtml({ centered: true })}
+          <h1 class="wf-screen-title">¿Cómo sales?</h1>
+          <div class="wf-choice-meta">
+            <p class="wf-choice-store">${escapeHtml(storeName())}</p>
+            <p id="wf-choice-date" class="wf-choice-date">${escapeHtml(formatDateEs(new Date()))}</p>
+            <div id="wf-choice-clock" class="wf-choice-clock">${escapeHtml(formatTimeHm(new Date()))}</div>
+          </div>
+          <div class="wf-choice-actions">
+            <button type="button" class="wf-btn wf-btn-primary wf-choice-btn" id="wf-choice-break" ${state.busy?'disabled':''}>
+              ${iconCoffee()}
+              <span>${escapeHtml(breakLabel)}</span>
+            </button>
+            <button type="button" class="wf-btn wf-btn-secondary wf-choice-btn" id="wf-choice-end" ${state.busy?'disabled':''}>
+              ${iconCheckCircle()}
+              <span>${escapeHtml(endLabel)}</span>
+            </button>
+          </div>
           <button type="button" class="wf-btn wf-btn-ghost w-full mt-4" id="wf-choice-cancel" ${state.busy?'disabled':''}>Cancelar</button>
         </div>`;
       el('wf-choice-break')?.addEventListener('click', () => submitChoice('departure_break'));
       el('wf-choice-end')?.addEventListener('click', () => submitChoice('departure_end'));
       el('wf-choice-cancel')?.addEventListener('click', () => { clearPinMemory(); state.screen = 'home'; render(); });
+      startClock();
+      return;
+    }
+
+    if (state.screen === 'confirm' && state.confirm) {
+      root.innerHTML = `
+        <div class="wf-card max-w-lg mx-auto wf-confirm" role="status">
+          ${brandMarkHtml({ large: true, centered: true })}
+          <svg class="wf-confirm-check" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M8.5 12.5l2.5 2.5 4.5-5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <p class="wf-confirm-message">${escapeHtml(state.confirm.message)}</p>
+          <p class="wf-confirm-time">${escapeHtml(state.confirm.time)}</p>
+          <p class="wf-confirm-note">Volviendo a la pantalla principal…</p>
+        </div>`;
       return;
     }
 
     // home
     root.innerHTML = `
-      ${flash}
-      <header class="wf-header">
-        <div>
-          <div class="wf-brand">Fintrax</div>
-          <div class="wf-store">${escapeHtml(storeName())}</div>
+      <div class="wf-shell">
+        ${flash}
+        <header class="wf-header">
+          ${brandMarkHtml()}
+          <div class="wf-header-right">
+            <span id="wf-conn" class="wf-pill"></span>
+            ${state.pending > 0
+              ? `<span id="wf-pending" class="wf-pill wf-pill-warn" title="Eventos locales pendientes de sincronizar">${state.pending} pendiente${state.pending === 1 ? '' : 's'}</span>`
+              : ''}
+            ${themeSwitcherHtml()}
+            <button type="button" class="wf-btn-icon" id="wf-sync" title="Sincronizar" aria-label="Sincronizar">↻</button>
+          </div>
+        </header>
+        <div class="wf-main">
+          <div class="wf-hero">
+            <div class="wf-hero-store">${escapeHtml(storeName())}</div>
+            <div id="wf-date" class="wf-date"></div>
+            <div id="wf-clock" class="wf-clock">--:--</div>
+          </div>
+          <div class="wf-actions">
+            <button type="button" class="wf-action wf-action-in" id="wf-arrival" ${state.busy?'disabled':''}>LLEGADA</button>
+            <button type="button" class="wf-action wf-action-out" id="wf-departure" ${state.busy?'disabled':''}>SALIDA</button>
+          </div>
+          ${!state.online ? `<p class="wf-offline-note">${escapeHtml(state.bootstrap?.messages?.offline_unavailable || 'Sin conexión: el fichaje automático no está disponible.')}</p>` : ''}
         </div>
-        <div class="wf-header-right">
-          <span id="wf-conn" class="wf-pill"></span>
-          <span id="wf-pending" class="wf-pill wf-pill-warn" hidden></span>
-          <button type="button" class="wf-btn-icon" id="wf-sync" title="Sincronizar">↻</button>
-        </div>
-      </header>
-      <div class="wf-hero">
-        <div id="wf-date" class="wf-date"></div>
-        <div id="wf-clock" class="wf-clock">--:--:--</div>
       </div>
-      <div class="wf-actions">
-        <button type="button" class="wf-action wf-action-in" id="wf-arrival" ${state.busy?'disabled':''}>LLEGADA</button>
-        <button type="button" class="wf-action wf-action-out" id="wf-departure" ${state.busy?'disabled':''}>SALIDA</button>
-      </div>
-      ${!state.online ? `<p class="wf-offline-note">${escapeHtml(state.bootstrap?.messages?.offline_unavailable || 'Sin conexión: el fichaje automático no está disponible.')}</p>` : ''}
     `;
     el('wf-arrival')?.addEventListener('click', () => openPin('arrival'));
     el('wf-departure')?.addEventListener('click', () => openPin('departure'));
     el('wf-sync')?.addEventListener('click', manualSync);
+    bindThemeSwitcher(root);
     renderChrome();
     startClock();
+    tickClocks();
   }
+
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (resolveTheme('system') === 'system') applyTheme('system');
+  });
 
   function escapeHtml(s) {
     return String(s || '')

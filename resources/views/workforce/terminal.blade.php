@@ -23,10 +23,18 @@
     <link rel="stylesheet" href="{{ asset('workforce/css/terminal.css') }}">
 </head>
 <body>
-    <div id="wf-root" aria-live="polite">
+    <div id="wf-root" class="wf-centered" aria-live="polite">
         <div class="wf-card max-w-lg mx-auto">
-            <div class="wf-brand">Fintrax</div>
-            <p class="wf-sub">Cargando terminal…</p>
+            <div class="wf-identity-center">
+                <div class="wf-identity">
+                    <img class="wf-logo wf-logo-lg" src="{{ asset('workforce/icons/fintrax-logo.svg') }}" alt="Fintrax" width="48" height="48">
+                    <div class="wf-identity-text">
+                        <div class="wf-brand">Fintrax</div>
+                        <div class="wf-tagline">Control horario</div>
+                    </div>
+                </div>
+            </div>
+            <p class="wf-sub text-center">Cargando terminal…</p>
         </div>
     </div>
 
@@ -34,6 +42,7 @@
         window.WORKFORCE_CONFIG = {
             apiBase: @json(url('/api/workforce')),
             appUrl: @json(url('/workforce/terminal')),
+            logoUrl: @json(asset('workforce/icons/fintrax-logo.svg')),
         };
     </script>
     <script src="{{ asset('workforce/js/db.js') }}"></script>

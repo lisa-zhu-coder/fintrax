@@ -9,14 +9,23 @@
     return (global.WORKFORCE_CONFIG && global.WORKFORCE_CONFIG.apiBase) || '/api/workforce';
   }
 
+  /**
+   * Sanctum stateful exige CSRF en peticiones same-origin a /api.
+   */
+  function csrfHeaders(extra) {
+    const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+    return Object.assign({
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-CSRF-TOKEN': token,
+      'X-Requested-With': 'XMLHttpRequest',
+    }, extra || {});
+  }
+
   async function authHeaders() {
     const auth = await WorkforceDB.loadAuth();
     if (!auth?.token) return null;
-    return {
-      Authorization: 'Bearer ' + auth.token,
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-    };
+    return csrfHeaders({ Authorization: 'Bearer ' + auth.token });
   }
 
   async function probeOnline() {
@@ -25,7 +34,12 @@
       if (!headers) return false;
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 8000);
-      const res = await fetch(apiBase() + '/terminal/bootstrap', { headers, signal: ctrl.signal, cache: 'no-store' });
+      const res = await fetch(apiBase() + '/terminal/bootstrap', {
+        headers,
+        signal: ctrl.signal,
+        cache: 'no-store',
+        credentials: 'same-origin',
+      });
       clearTimeout(t);
       if (!res.ok) return false;
       const data = await res.json();
@@ -62,6 +76,7 @@
         headers,
         body: JSON.stringify({ events }),
         cache: 'no-store',
+        credentials: 'same-origin',
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
@@ -99,5 +114,5 @@
     timer = null;
   }
 
-  global.WorkforceSync = { probeOnline, syncPending, startPeriodic, stopPeriodic, authHeaders, apiBase };
+  global.WorkforceSync = { probeOnline, syncPending, startPeriodic, stopPeriodic, authHeaders, csrfHeaders, apiBase };
 })(window);

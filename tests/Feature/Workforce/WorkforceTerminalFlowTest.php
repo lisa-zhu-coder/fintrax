@@ -147,6 +147,7 @@ class WorkforceTerminalFlowTest extends TestCase
             'workforce/css/terminal.css',
             'workforce/sw.js',
             'workforce/icons/icon-192.svg',
+            'workforce/icons/fintrax-logo.svg',
         ] as $rel) {
             $this->assertFileExists(public_path($rel), $rel);
         }

@@ -1,5 +1,5 @@
 /* Service Worker Fintrax Workforce — solo assets estáticos del terminal. No cachea API. */
-const CACHE = 'fintrax-workforce-shell-v1';
+const CACHE = 'fintrax-workforce-shell-v7';
 const ASSETS = [
   '/workforce/terminal',
   '/workforce/css/terminal.css',
@@ -9,6 +9,7 @@ const ASSETS = [
   '/workforce/manifest.webmanifest',
   '/workforce/icons/icon-192.svg',
   '/workforce/icons/icon-512.svg',
+  '/workforce/icons/fintrax-logo.svg',
 ];
 
 self.addEventListener('install', (event) => {

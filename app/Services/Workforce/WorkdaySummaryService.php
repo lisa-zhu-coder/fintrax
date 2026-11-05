@@ -1,0 +1,315 @@
+<?php
+
+namespace App\Services\Workforce;
+
+use App\Models\WorkforcePunchEvent;
+use App\Models\WorkforceWorkday;
+use App\Workforce\PunchSyncStatus;
+use App\Workforce\PunchType;
+use App\Workforce\WorkdayStatus;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
+
+/**
+ * Resumen de jornada en solo lectura a partir de eventos de fichaje.
+ *
+ * Regla provisional de horas (hasta Fase 4.4):
+ * - Se consideran eventos accepted y pending_review (no rejected).
+ * - Tiempo bruto = apertura → cierre (o ahora si sigue abierta).
+ * - Se restan intervalos de descanso completados (break_start → break_end).
+ * - Descansos abiertos sin break_end no se descuentan del total (jornada incompleta).
+ * - Con anomalías, descanso incompleto o pending_review las horas son provisionales:
+ *   no son definitivas ni sirven para calcular horas extras automáticamente.
+ * - Esta regla NO implica política laboral definitiva ni clasificación de horas extras.
+ */
+final class WorkdaySummaryService
+{
+    /**
+     * @return array{
+     *   clock_in: ?CarbonImmutable,
+     *   clock_out: ?CarbonImmutable,
+     *   breaks: list<array{start: CarbonImmutable, end: ?CarbonImmutable}>,
+     *   breaks_label: string,
+     *   worked_seconds: int,
+     *   worked_hours_label: string,
+     *   is_incomplete: bool,
+     *   has_open_break: bool,
+     *   has_pending_review: bool,
+     *   has_rejected: bool,
+     *   has_anomaly: bool,
+     *   is_provisional: bool,
+     *   incidents: list<string>,
+     *   status_label: string,
+     *   countable_events: Collection<int, WorkforcePunchEvent>
+     * }
+     */
+    public function summarize(WorkforceWorkday $workday): array
+    {
+        $allEvents = $workday->relationLoaded('punchEvents')
+            ? $workday->punchEvents
+            : $workday->punchEvents()->orderBy('origin_recorded_at')->orderBy('id')->get();
+
+        $ordered = $allEvents
+            ->sortBy([
+                fn (WorkforcePunchEvent $e) => $e->origin_recorded_at?->timestamp ?? 0,
+                fn (WorkforcePunchEvent $e) => $e->id,
+            ])
+            ->values();
+
+        $countable = $ordered->filter(fn (WorkforcePunchEvent $e) => in_array(
+            $e->sync_status,
+            [PunchSyncStatus::ACCEPTED, PunchSyncStatus::PENDING_REVIEW],
+            true
+        ))->values();
+
+        $clockIn = $this->firstOfType($countable, PunchType::CLOCK_IN);
+        $clockOut = $this->lastOfType($countable, PunchType::CLOCK_OUT);
+        $breaks = $this->breakIntervals($countable);
+
+        $workedSeconds = $this->computeWorkedSeconds($clockIn, $clockOut, $breaks, $workday);
+        $isIncomplete = $this->isIncomplete($workday, $clockIn, $clockOut, $breaks);
+        $hasOpenBreak = $this->hasOpenBreak($breaks);
+        $hasPendingReview = $ordered->contains(
+            fn (WorkforcePunchEvent $e) => $e->sync_status === PunchSyncStatus::PENDING_REVIEW
+        );
+        $hasRejected = $ordered->contains(
+            fn (WorkforcePunchEvent $e) => $e->sync_status === PunchSyncStatus::REJECTED
+        );
+        $hasAnomaly = $ordered->contains(fn (WorkforcePunchEvent $e) => (bool) $e->clock_anomaly);
+        $isProvisional = $isIncomplete || $hasPendingReview || $hasAnomaly || $hasOpenBreak;
+
+        return [
+            'clock_in' => $clockIn,
+            'clock_out' => $clockOut,
+            'breaks' => $breaks,
+            'breaks_label' => $this->formatBreaksLabel($breaks),
+            'worked_seconds' => $workedSeconds,
+            'worked_hours_label' => $this->formatDuration($workedSeconds),
+            'is_incomplete' => $isIncomplete,
+            'has_open_break' => $hasOpenBreak,
+            'has_pending_review' => $hasPendingReview,
+            'has_rejected' => $hasRejected,
+            'has_anomaly' => $hasAnomaly,
+            'is_provisional' => $isProvisional,
+            'incidents' => $this->buildIncidents(
+                $workday,
+                $clockIn,
+                $clockOut,
+                $hasOpenBreak,
+                $hasPendingReview,
+                $hasAnomaly,
+                $hasRejected,
+                $isIncomplete,
+            ),
+            'status_label' => $this->statusLabel($workday, $isIncomplete),
+            'countable_events' => $countable,
+        ];
+    }
+
+    /**
+     * @param  Collection<int, WorkforcePunchEvent>  $events
+     */
+    private function firstOfType(Collection $events, string $type): ?CarbonImmutable
+    {
+        $event = $events->first(fn (WorkforcePunchEvent $e) => $e->type === $type);
+
+        return $event?->origin_recorded_at
+            ? CarbonImmutable::instance($event->origin_recorded_at)
+            : null;
+    }
+
+    /**
+     * @param  Collection<int, WorkforcePunchEvent>  $events
+     */
+    private function lastOfType(Collection $events, string $type): ?CarbonImmutable
+    {
+        $event = $events->last(fn (WorkforcePunchEvent $e) => $e->type === $type);
+
+        return $event?->origin_recorded_at
+            ? CarbonImmutable::instance($event->origin_recorded_at)
+            : null;
+    }
+
+    /**
+     * @param  Collection<int, WorkforcePunchEvent>  $events
+     * @return list<array{start: CarbonImmutable, end: ?CarbonImmutable}>
+     */
+    private function breakIntervals(Collection $events): array
+    {
+        $intervals = [];
+        $openStart = null;
+
+        foreach ($events as $event) {
+            if ($event->type === PunchType::BREAK_START && $event->origin_recorded_at) {
+                $openStart = CarbonImmutable::instance($event->origin_recorded_at);
+            } elseif ($event->type === PunchType::BREAK_END && $event->origin_recorded_at) {
+                $end = CarbonImmutable::instance($event->origin_recorded_at);
+                if ($openStart) {
+                    $intervals[] = ['start' => $openStart, 'end' => $end];
+                    $openStart = null;
+                }
+            }
+        }
+
+        if ($openStart) {
+            $intervals[] = ['start' => $openStart, 'end' => null];
+        }
+
+        return $intervals;
+    }
+
+    /**
+     * @param  list<array{start: CarbonImmutable, end: ?CarbonImmutable}>  $breaks
+     */
+    private function computeWorkedSeconds(
+        ?CarbonImmutable $clockIn,
+        ?CarbonImmutable $clockOut,
+        array $breaks,
+        WorkforceWorkday $workday,
+    ): int {
+        $start = $clockIn
+            ?? ($workday->opened_at ? CarbonImmutable::instance($workday->opened_at) : null);
+        if (! $start) {
+            return 0;
+        }
+
+        $end = $clockOut
+            ?? ($workday->closed_at ? CarbonImmutable::instance($workday->closed_at) : null)
+            ?? ($workday->isOpen() ? CarbonImmutable::now($workday->timezone ?: 'Europe/Madrid') : null);
+
+        if (! $end || $end->lessThan($start)) {
+            return 0;
+        }
+
+        $seconds = (int) $start->diffInSeconds($end, true);
+        foreach ($breaks as $break) {
+            if ($break['end'] === null) {
+                continue;
+            }
+            $seconds -= (int) $break['start']->diffInSeconds($break['end'], true);
+        }
+
+        return max(0, $seconds);
+    }
+
+    /**
+     * @param  list<array{start: CarbonImmutable, end: ?CarbonImmutable}>  $breaks
+     */
+    private function isIncomplete(
+        WorkforceWorkday $workday,
+        ?CarbonImmutable $clockIn,
+        ?CarbonImmutable $clockOut,
+        array $breaks,
+    ): bool {
+        if (in_array($workday->status, [WorkdayStatus::WORKING, WorkdayStatus::ON_BREAK], true)) {
+            return true;
+        }
+
+        if ($workday->status === WorkdayStatus::CLOSED && $clockIn && ! $clockOut) {
+            return true;
+        }
+
+        return $this->hasOpenBreak($breaks);
+    }
+
+    /**
+     * @param  list<array{start: CarbonImmutable, end: ?CarbonImmutable}>  $breaks
+     */
+    private function hasOpenBreak(array $breaks): bool
+    {
+        foreach ($breaks as $break) {
+            if ($break['end'] === null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  list<array{start: CarbonImmutable, end: ?CarbonImmutable}>  $breaks
+     */
+    private function formatBreaksLabel(array $breaks): string
+    {
+        if ($breaks === []) {
+            return '—';
+        }
+
+        return collect($breaks)->map(function (array $b) {
+            $start = $b['start']->timezone('Europe/Madrid')->format('H:i');
+            if ($b['end'] === null) {
+                return 'Descanso sin finalizar (desde '.$start.')';
+            }
+
+            return $start.'–'.$b['end']->timezone('Europe/Madrid')->format('H:i');
+        })->implode(', ');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function buildIncidents(
+        WorkforceWorkday $workday,
+        ?CarbonImmutable $clockIn,
+        ?CarbonImmutable $clockOut,
+        bool $hasOpenBreak,
+        bool $hasPendingReview,
+        bool $hasAnomaly,
+        bool $hasRejected,
+        bool $isIncomplete,
+    ): array {
+        $incidents = [];
+
+        if ($hasOpenBreak) {
+            $incidents[] = 'Descanso sin finalizar: hay un inicio de descanso sin regreso registrado.';
+        }
+
+        if ($workday->status === WorkdayStatus::CLOSED && $clockIn && ! $clockOut) {
+            $incidents[] = 'Jornada cerrada sin salida registrada en eventos contables.';
+        }
+
+        if ($workday->status === WorkdayStatus::WORKING) {
+            $incidents[] = 'Jornada aún en curso (sin salida).';
+        }
+
+        if ($workday->status === WorkdayStatus::ON_BREAK) {
+            $incidents[] = 'Empleado en descanso ahora mismo.';
+        }
+
+        if ($hasPendingReview) {
+            $incidents[] = 'Hay fichajes pendientes de revisión; las horas son provisionales.';
+        }
+
+        if ($hasAnomaly) {
+            $incidents[] = 'Hay eventos con anomalía de reloj.';
+        }
+
+        if ($hasRejected) {
+            $incidents[] = 'Hay eventos rechazados (no cuentan para el cálculo de horas).';
+        }
+
+        if ($isIncomplete && $incidents === []) {
+            $incidents[] = 'Jornada incompleta.';
+        }
+
+        return $incidents;
+    }
+
+    private function formatDuration(int $seconds): string
+    {
+        $hours = intdiv($seconds, 3600);
+        $minutes = intdiv($seconds % 3600, 60);
+
+        return sprintf('%d:%02d', $hours, $minutes);
+    }
+
+    private function statusLabel(WorkforceWorkday $workday, bool $isIncomplete): string
+    {
+        return match ($workday->status) {
+            WorkdayStatus::WORKING => 'En curso',
+            WorkdayStatus::ON_BREAK => 'En descanso',
+            WorkdayStatus::CLOSED => $isIncomplete ? 'Cerrada (incompleta)' : 'Cerrada',
+            default => $workday->status,
+        };
+    }
+}

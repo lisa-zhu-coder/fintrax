@@ -25,6 +25,17 @@ trait CreatesWorkforceSchema
             $table->softDeletes();
         });
 
+        Schema::create('roles', function (Blueprint $table) {
+            $table->id();
+            $table->string('key')->unique();
+            $table->string('name');
+            $table->string('description')->nullable();
+            $table->unsignedInteger('level')->default(0);
+            $table->json('permissions')->nullable();
+            $table->timestamps();
+            $table->softDeletes();
+        });
+
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->foreignId('company_id')->nullable();
@@ -37,6 +48,33 @@ trait CreatesWorkforceSchema
             $table->boolean('is_active')->default(true);
             $table->rememberToken();
             $table->timestamps();
+        });
+
+        Schema::create('user_store', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+            $table->foreignId('store_id')->constrained('stores')->cascadeOnDelete();
+            $table->timestamps();
+            $table->unique(['user_id', 'store_id']);
+        });
+
+        Schema::create('company_user', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->unsignedBigInteger('role_id')->nullable();
+            $table->unsignedBigInteger('store_id')->nullable();
+            $table->timestamps();
+            $table->unique(['user_id', 'company_id']);
+        });
+
+        Schema::create('company_role_permissions', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('role_id')->constrained('roles')->cascadeOnDelete();
+            $table->json('permissions')->nullable();
+            $table->timestamps();
+            $table->unique(['company_id', 'role_id']);
         });
 
         Schema::create('employees', function (Blueprint $table) {

@@ -293,6 +293,8 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/vacations/days/bulk', [VacationController::class, 'registerWeeks'])->name('vacations.register-weeks');
 
     // Workforce admin
+    Route::get('/workforce/workdays', [\App\Http\Controllers\Workforce\WorkdayAdminController::class, 'index'])->name('workforce.workdays.index');
+    Route::get('/workforce/workdays/{workday}', [\App\Http\Controllers\Workforce\WorkdayAdminController::class, 'show'])->name('workforce.workdays.show');
     Route::get('/workforce/devices', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'index'])->name('workforce.admin.devices');
     Route::post('/workforce/devices', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'store'])->name('workforce.admin.devices.store');
     Route::post('/workforce/devices/{device}/revoke', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'revoke'])->name('workforce.admin.devices.revoke');

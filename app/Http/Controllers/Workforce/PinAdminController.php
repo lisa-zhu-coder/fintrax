@@ -24,19 +24,20 @@ class PinAdminController extends Controller
             'pin' => 'required|string',
         ]);
 
-        $pin = $this->pins->assign(
+        $this->pins->assign(
             $employee,
             (int) $validated['store_id'],
             $validated['pin'],
             Auth::id(),
         );
 
-        return response()->json([
-            'ok' => true,
-            'employee_id' => $pin->employee_id,
-            'store_id' => $pin->store_id,
-            'rotated_at' => optional($pin->rotated_at)?->toIso8601String(),
-            'message' => 'PIN actualizado. El valor no se vuelve a mostrar.',
-        ], 201);
+        if ($request->wantsJson() || $request->ajax()) {
+            return response()->json([
+                'ok' => true,
+                'message' => 'PIN actualizado. El valor no se vuelve a mostrar.',
+            ], 201);
+        }
+
+        return redirect()->back()->with('success', 'PIN Workforce actualizado.');
     }
 }

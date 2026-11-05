@@ -24,7 +24,8 @@ class PunchController extends Controller
 
         $validated = $request->validate([
             'intent' => 'required|string|in:arrival,departure,departure_break,departure_end',
-            'pin' => 'required|string',
+            'pin' => 'nullable|string',
+            'choice_token' => 'nullable|string|max:128',
             'idempotency_key' => 'nullable|uuid',
             'uuid' => 'nullable|uuid',
             'client_recorded_at' => 'nullable|date',
@@ -33,6 +34,14 @@ class PunchController extends Controller
             'trusted_server_anchor_at' => 'nullable|date',
             'device_sequence' => 'nullable|integer|min:1',
         ]);
+
+        if (empty($validated['pin']) && empty($validated['choice_token'])) {
+            return response()->json([
+                'ok' => false,
+                'code' => 'pin_required',
+                'message' => 'PIN incorrecto.',
+            ], 422);
+        }
 
         $result = $this->ingest->ingestOnline($device, $validated);
         $status = ($result['ok'] ?? false) ? 200 : (($result['requires_choice'] ?? false) ? 409 : 422);

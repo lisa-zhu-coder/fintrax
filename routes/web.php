@@ -34,6 +34,9 @@ Route::post('/login', [AuthController::class, 'login']);
 Route::get('/register', [AuthController::class, 'showRegisterForm'])->name('register');
 Route::post('/register', [AuthController::class, 'register']);
 
+// Terminal PWA (sin sesión de usuario; auth por device token en API)
+Route::get('/workforce/terminal', \App\Http\Controllers\Workforce\TerminalPageController::class)->name('workforce.terminal');
+
 // Rutas de autenticación sin middleware de empresa (para super_admin)
 Route::middleware(['auth', 'active.user'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
@@ -289,9 +292,12 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/vacations/days', [VacationController::class, 'toggleDay'])->name('vacations.toggle-day');
     Route::post('/vacations/days/bulk', [VacationController::class, 'registerWeeks'])->name('vacations.register-weeks');
 
-    // Workforce (fundaciones API admin; UI completa en fases posteriores)
-    Route::post('/workforce/devices', [\App\Http\Controllers\Workforce\DeviceAdminController::class, 'store'])->name('workforce.devices.store');
-    Route::post('/workforce/devices/{device}/revoke', [\App\Http\Controllers\Workforce\DeviceAdminController::class, 'revoke'])->name('workforce.devices.revoke');
+    // Workforce admin
+    Route::get('/workforce/devices', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'index'])->name('workforce.admin.devices');
+    Route::post('/workforce/devices', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'store'])->name('workforce.admin.devices.store');
+    Route::post('/workforce/devices/{device}/revoke', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'revoke'])->name('workforce.admin.devices.revoke');
+    Route::post('/workforce/devices/api', [\App\Http\Controllers\Workforce\DeviceAdminController::class, 'store'])->name('workforce.devices.store');
+    Route::post('/workforce/devices/api/{device}/revoke', [\App\Http\Controllers\Workforce\DeviceAdminController::class, 'revoke'])->name('workforce.devices.revoke');
     Route::post('/workforce/employees/{employee}/pins', [\App\Http\Controllers\Workforce\PinAdminController::class, 'store'])->name('workforce.pins.store');
 
     // Ajustes - Horas extras (tipos + precios por empleada)

@@ -18,31 +18,47 @@ final class PunchIngestService
     public function __construct(
         private readonly PunchStateMachine $stateMachine,
         private readonly PinService $pins,
+        private readonly DepartureChoiceTokenService $choiceTokens,
     ) {
     }
 
     /**
-     * Fichaje online desde terminal (PIN + intent).
+     * Fichaje online desde terminal (PIN + intent, o choice_token efímero).
      *
-     * @param  array{intent: string, pin: string, idempotency_key?: string, client_recorded_at?: string, timezone?: string, utc_offset_minutes?: int, trusted_server_anchor_at?: string}  $payload
+     * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
     public function ingestOnline(WorkforceDevice $device, array $payload): array
     {
-        $verify = $this->pins->verifyForDevice($device, (string) ($payload['pin'] ?? ''));
-        if (! $verify['ok']) {
-            return [
-                'ok' => false,
-                'code' => $verify['code'],
-                'message' => $verify['message'],
-                'sync_status' => null,
-            ];
+        $intent = (string) ($payload['intent'] ?? '');
+        $employeeId = 0;
+
+        $choiceToken = trim((string) ($payload['choice_token'] ?? ''));
+        if ($choiceToken !== '') {
+            $consumed = $this->choiceTokens->consume($choiceToken, $device, $intent);
+            if ($consumed === null) {
+                return [
+                    'ok' => false,
+                    'code' => 'choice_token_invalid',
+                    'message' => 'La selección ha caducado. Vuelve a introducir el PIN.',
+                    'sync_status' => null,
+                ];
+            }
+            $employeeId = $consumed['employee_id'];
+        } else {
+            $verify = $this->pins->verifyForDevice($device, (string) ($payload['pin'] ?? ''));
+            if (! $verify['ok']) {
+                return [
+                    'ok' => false,
+                    'code' => $verify['code'],
+                    'message' => $verify['message'],
+                    'sync_status' => null,
+                ];
+            }
+            $employeeId = (int) $verify['employee_id'];
         }
 
-        $intent = (string) ($payload['intent'] ?? '');
-        $employeeId = (int) $verify['employee_id'];
-
-        return $this->ingestResolved(
+        $result = $this->ingestResolved(
             device: $device,
             employeeId: $employeeId,
             intent: $intent,
@@ -57,6 +73,13 @@ final class PunchIngestService
             trustedAnchor: $this->parseTime($payload['trusted_server_anchor_at'] ?? null),
             meta: [],
         );
+
+        if (($result['requires_choice'] ?? false) === true) {
+            $result['choice_token'] = $this->choiceTokens->issue($device, $employeeId);
+            $result['choice_expires_in'] = 90;
+        }
+
+        return $result;
     }
 
     /**

@@ -676,6 +676,7 @@
                     'hr.employees.view_own', 'hr.employees.view_store',
                     'hr.overtime.view_own', 'hr.overtime.view_store',
                     'hr.payroll.view', 'hr.payroll.upload', 'hr.payroll.send', 'hr.payroll.delete',
+                    'hr.vacations.view', 'hr.workforce_devices.manage', 'hr.workforce_punches.view',
                 ]))
                 {{-- RR.HH. (desplegable) --}}
                 <div>
@@ -712,6 +713,11 @@
                         <a href="{{ route('payroll.pending-send') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('payroll.*') || request()->routeIs('payrolls.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
                             <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
                             <span class="sidebar-submenu-text">Nóminas</span></a>
+                        @endif
+                        @if(auth()->user()->hasPermission('hr.workforce_devices.manage'))
+                        <a href="{{ route('workforce.admin.devices') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.admin.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
+                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 22v-4h6v4M8 7h8M8 11h8"/></svg>
+                            <span class="sidebar-submenu-text">Workforce · Tablets</span></a>
                         @endif
                     </div>
                 </div>
@@ -1119,6 +1125,7 @@
                     || path.includes('/vacations')
                     || path.includes('/payroll')
                     || path.includes('/payrolls')
+                    || path.includes('/workforce')
                     || (path.includes('/overtime') && !path.includes('/overtime-settings'));
                 if (isHrPage) { hrMenu.classList.remove('hidden'); hrIcon.style.transform = 'rotate(180deg)'; }
                 hrToggle.addEventListener('click', function() {

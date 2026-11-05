@@ -30,15 +30,21 @@ class TerminalController extends Controller
             ],
             'company_id' => $device->company_id,
             'offline_pin_enabled' => (bool) config('workforce.offline_pin.enabled', false),
+            'offline_events_require_review' => (bool) config('workforce.offline_events_require_review', true),
+            'offline_credential_ttl_hours' => (int) config('workforce.offline_credential_ttl_hours', 12),
             'messages' => [
                 'synced' => 'Fichaje registrado y sincronizado.',
                 'local_pending' => 'Fichaje guardado localmente, pendiente de sincronización.',
                 'invalid_pin' => 'PIN incorrecto.',
                 'duplicate_in' => 'Entrada ya registrada.',
                 'out_without_in' => 'Salida sin entrada previa.',
-                'must_return' => 'Debes regresar del descanso.',
+                'must_return' => 'Debes regresar del descanso. Pulsa LLEGADA.',
                 'save_error' => 'Error al guardar el fichaje.',
                 'sync_error' => 'Error de sincronización.',
+                'offline_unavailable' => 'Sin conexión: el fichaje automático no está disponible. Anota la hora y regularízala en Fintrax cuando haya red.',
+                'storage_error' => 'No se pudo guardar en este dispositivo. Anota la hora manualmente y avisa a administración.',
+                'choice_break' => 'Me voy al descanso',
+                'choice_end' => 'He acabado mi turno',
             ],
         ]);
     }

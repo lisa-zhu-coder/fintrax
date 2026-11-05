@@ -256,6 +256,29 @@
             </div>
             @endif
 
+            @if(auth()->user()->hasPermission('hr.workforce_pins.manage') && $employee->stores->isNotEmpty())
+            <div class="rounded-xl border-2 border-teal-100 bg-teal-50/30 p-4 ring-1 ring-teal-100 dark:border-teal-900/40 dark:bg-teal-900/10">
+                <h3 class="mb-3 text-sm font-semibold text-teal-900 dark:text-teal-200">PIN Workforce (4 dígitos)</h3>
+                <form method="POST" action="{{ route('workforce.pins.store', $employee) }}" class="flex flex-wrap items-end gap-3">
+                    @csrf
+                    <label class="block">
+                        <span class="text-xs font-semibold text-slate-600 dark:text-slate-300">Establecimiento</span>
+                        <select name="store_id" required class="mt-1 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                            @foreach($employee->stores as $store)
+                                <option value="{{ $store->id }}">{{ $store->name }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <label class="block">
+                        <span class="text-xs font-semibold text-slate-600 dark:text-slate-300">Nuevo PIN</span>
+                        <input type="password" name="pin" inputmode="numeric" pattern="\d{4}" maxlength="4" required placeholder="••••" class="mt-1 w-28 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm tracking-widest"/>
+                    </label>
+                    <button type="submit" class="rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Guardar PIN</button>
+                </form>
+                <p class="mt-2 text-xs text-slate-500">El PIN no se vuelve a mostrar. Debe ser único entre empleados activos del establecimiento.</p>
+            </div>
+            @endif
+
             @if(auth()->user()->canViewPayrollSection($employee))
             <!-- Nóminas -->
             <div class="rounded-xl border-2 border-indigo-100 bg-indigo-50/30 p-4 ring-1 ring-indigo-100">

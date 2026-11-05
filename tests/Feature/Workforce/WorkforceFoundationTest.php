@@ -158,7 +158,8 @@ class WorkforceFoundationTest extends TestCase
 
         $this->withToken($this->token)->postJson('/api/workforce/sync', $payload)
             ->assertOk()
-            ->assertJsonPath('results.0.ok', true);
+            ->assertJsonPath('results.0.ok', true)
+            ->assertJsonPath('results.0.sync_status', PunchSyncStatus::PENDING_REVIEW);
 
         $this->withToken($this->token)->postJson('/api/workforce/sync', $payload)
             ->assertOk()

@@ -18,14 +18,25 @@ return [
     'clock_skew_review_seconds' => 900,
 
     /*
+    | During pilot, every offline event is marked pending_review after server
+    | state-machine acceptance. Post-pilot may set this to false so clean
+    | offline events become accepted automatically.
+    | See docs/workforce/offline-architecture-review.md
+    */
+    'offline_events_require_review' => true,
+
+    /*
     | Offline PIN verifier (NOT a server secret in the browser).
-    | See docs/workforce/offline-pin-security.md — residual risk is accepted
-    | only with short-lived bundles, high KDF cost and admin review flags.
+    | Residual risk of 4-digit PIN + extractable IndexedDB is documented.
+    | Browser attempt limits are NOT protection against extracted verifiers.
+    | Keep disabled until security evaluation + explicit production approval.
     */
     'offline_pin' => [
-        'enabled' => false, // do not ship offline PIN verification until approved
+        'enabled' => false,
         'algo' => 'PBKDF2-SHA256',
         'iterations' => 200_000,
         'bundle_version' => 1,
+        'max_attempts' => 5,
+        'lock_minutes' => 15,
     ],
 ];

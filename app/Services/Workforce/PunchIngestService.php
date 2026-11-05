@@ -197,8 +197,11 @@ final class PunchIngestService
                 ]);
             }
 
-            // Laravel ya validó la transición: accepted. Anomalías de reloj → pending_review.
-            $syncStatus = $anomaly
+            // Piloto: todos los offline → pending_review. Anomalías de reloj también.
+            // Post-piloto: config offline_events_require_review=false permite accepted limpio.
+            $forceOfflineReview = $source === 'offline'
+                && (bool) config('workforce.offline_events_require_review', true);
+            $syncStatus = ($forceOfflineReview || $anomaly)
                 ? PunchSyncStatus::PENDING_REVIEW
                 : PunchSyncStatus::ACCEPTED;
 

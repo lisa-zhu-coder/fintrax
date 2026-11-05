@@ -24,6 +24,8 @@ return [
         'download' => 'Descargar',
         'archived_restore' => 'Restaurar empleados archivados',
         'archived_permanent_delete' => 'Eliminar definitivamente archivados',
+        'correct' => 'Corregir',
+        'request' => 'Solicitar',
     ],
 
     'modules' => [
@@ -136,6 +138,12 @@ return [
                 ['key' => 'payroll', 'label' => 'Nóminas', 'actions' => ['view', 'upload', 'delete', 'send']],
                 ['key' => 'overtime', 'label' => 'Horas extras', 'actions' => ['view_own', 'view_store', 'create', 'edit', 'delete']],
                 ['key' => 'vacations', 'label' => 'Vacaciones', 'actions' => ['view', 'edit']],
+                ['key' => 'workforce_schedules', 'label' => 'Workforce · Horarios', 'actions' => ['view', 'edit']],
+                ['key' => 'workforce_punches', 'label' => 'Workforce · Fichajes', 'actions' => ['view', 'correct']],
+                ['key' => 'workforce_devices', 'label' => 'Workforce · Tablets', 'actions' => ['manage']],
+                ['key' => 'workforce_pins', 'label' => 'Workforce · PIN empleados', 'actions' => ['manage']],
+                ['key' => 'workforce_reports', 'label' => 'Workforce · Informes', 'actions' => ['export']],
+                ['key' => 'workforce_portal', 'label' => 'Workforce · Portal empleado', 'actions' => ['view', 'request']],
             ],
         ],
         [

@@ -128,4 +128,14 @@ class Employee extends Model
     {
         return $this->hasMany(EmployeeDocument::class);
     }
+
+    public function workforcePins(): HasMany
+    {
+        return $this->hasMany(WorkforceEmployeePin::class);
+    }
+
+    public function workforceWorkdays(): HasMany
+    {
+        return $this->hasMany(WorkforceWorkday::class);
+    }
 }

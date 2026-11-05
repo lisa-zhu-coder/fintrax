@@ -289,6 +289,11 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/vacations/days', [VacationController::class, 'toggleDay'])->name('vacations.toggle-day');
     Route::post('/vacations/days/bulk', [VacationController::class, 'registerWeeks'])->name('vacations.register-weeks');
 
+    // Workforce (fundaciones API admin; UI completa en fases posteriores)
+    Route::post('/workforce/devices', [\App\Http\Controllers\Workforce\DeviceAdminController::class, 'store'])->name('workforce.devices.store');
+    Route::post('/workforce/devices/{device}/revoke', [\App\Http\Controllers\Workforce\DeviceAdminController::class, 'revoke'])->name('workforce.devices.revoke');
+    Route::post('/workforce/employees/{employee}/pins', [\App\Http\Controllers\Workforce\PinAdminController::class, 'store'])->name('workforce.pins.store');
+
     // Ajustes - Horas extras (tipos + precios por empleada)
     Route::get('/settings/overtime', [OvertimeSettingController::class, 'index'])->name('overtime-settings.index');
     Route::put('/settings/overtime', [OvertimeSettingController::class, 'update'])->name('overtime-settings.update');

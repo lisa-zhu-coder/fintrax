@@ -80,8 +80,12 @@
       btn.classList.toggle('dark:text-brand-300', active);
       btn.classList.toggle('text-slate-500', !active);
     });
-    formShift.classList.toggle('hidden', tab !== 'shift');
-    formAbsence.classList.toggle('hidden', tab !== 'absence');
+    const showShift = tab === 'shift';
+    const showAbsence = tab === 'absence';
+    formShift.classList.toggle('hidden', !showShift);
+    formShift.classList.toggle('flex', showShift);
+    formAbsence.classList.toggle('hidden', !showAbsence);
+    formAbsence.classList.toggle('flex', showAbsence);
   }
 
   function openDrawer() {
@@ -126,12 +130,59 @@
     if (el) el.textContent = Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
   }
 
+  function contrastOnHex(hex) {
+    const raw = String(hex || '').replace('#', '');
+    if (raw.length !== 6) return '#ffffff';
+    const r = parseInt(raw.slice(0, 2), 16);
+    const g = parseInt(raw.slice(2, 4), 16);
+    const b = parseInt(raw.slice(4, 6), 16);
+    const luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return luma > 0.62 ? '#0f172a' : '#ffffff';
+  }
+
   function updateRolePreview() {
     const sel = document.getElementById('shift_role_id');
-    const opt = sel.options[sel.selectedIndex];
+    const opt = sel?.options?.[sel.selectedIndex];
     const color = opt?.dataset?.color || '#94a3b8';
     const preview = document.getElementById('role-color-preview');
-    if (preview) preview.style.backgroundColor = color;
+    if (!preview) return;
+    const hasRole = Boolean(opt?.value);
+    preview.style.backgroundColor = color;
+    preview.style.color = contrastOnHex(color);
+    preview.textContent = hasRole ? (opt.textContent || '·').trim().charAt(0).toUpperCase() : 'N';
+    preview.title = hasRole
+      ? ('Color de «' + (opt.textContent || '').trim() + '» en el calendario')
+      : 'Sin puesto: color neutro en el calendario';
+    preview.setAttribute('aria-label', preview.title);
+  }
+
+  function syncRepeatSelectAll(selector, buttonId) {
+    const boxes = [...document.querySelectorAll(selector)];
+    const btn = document.getElementById(buttonId);
+    if (!btn || !boxes.length) return;
+    const enabled = boxes.filter((b) => !b.disabled);
+    const allOn = enabled.length > 0 && enabled.every((b) => b.checked);
+    btn.textContent = allOn ? 'Quitar todos' : 'Seleccionar todos';
+    btn.disabled = enabled.length === 0;
+    btn.classList.toggle('opacity-40', btn.disabled);
+    btn.classList.toggle('pointer-events-none', btn.disabled);
+  }
+
+  function bindRepeatSelectAll(selector, buttonId) {
+    const btn = document.getElementById(buttonId);
+    if (!btn) return;
+    btn.addEventListener('click', () => {
+      const boxes = [...document.querySelectorAll(selector)].filter((b) => !b.disabled);
+      if (!boxes.length) return;
+      const allOn = boxes.every((b) => b.checked);
+      boxes.forEach((b) => {
+        b.checked = !allOn;
+      });
+      syncRepeatSelectAll(selector, buttonId);
+    });
+    document.querySelectorAll(selector).forEach((box) => {
+      box.addEventListener('change', () => syncRepeatSelectAll(selector, buttonId));
+    });
   }
 
   function resetShiftForm(ctx) {
@@ -150,6 +201,7 @@
       checkbox.checked = false;
       checkbox.disabled = state.mode !== 'create';
     });
+    syncRepeatSelectAll('.shift-repeat-day', 'shift-repeat-select-all');
     updateDuration();
     updateRolePreview();
   }
@@ -167,6 +219,7 @@
       checkbox.checked = false;
       checkbox.disabled = state.mode !== 'create';
     });
+    syncRepeatSelectAll('.absence-repeat-day', 'absence-repeat-select-all');
   }
 
   function openCreate(ctx, tab) {
@@ -608,6 +661,8 @@
     document.getElementById(id)?.addEventListener('input', updateDuration);
   });
   document.getElementById('shift_role_id')?.addEventListener('change', updateRolePreview);
+  bindRepeatSelectAll('.shift-repeat-day', 'shift-repeat-select-all');
+  bindRepeatSelectAll('.absence-repeat-day', 'absence-repeat-select-all');
   document.getElementById('shift_date_display')?.addEventListener('change', (e) => {
     document.getElementById('shift_date').value = e.target.value;
   });

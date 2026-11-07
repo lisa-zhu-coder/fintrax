@@ -240,32 +240,37 @@
     @if($canEdit)
     {{-- Drawer editor contextual --}}
     <div id="schedule-drawer-backdrop" class="fixed inset-0 z-40 bg-slate-900/40 hidden" aria-hidden="true"></div>
-    <aside id="schedule-drawer" class="fixed inset-y-0 right-0 z-50 w-full max-w-md translate-x-full transform bg-white dark:bg-slate-800 shadow-2xl transition-transform duration-200 flex flex-col" aria-hidden="true">
-        <div class="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-700 px-4 py-3">
-            <div>
+    @php
+        $drawerWeekDays = [1 => 'Lun', 2 => 'Mar', 3 => 'Mié', 4 => 'Jue', 5 => 'Vie', 6 => 'Sáb', 7 => 'Dom'];
+        $drawerField = 'mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm';
+        $weekdayToggle = 'flex h-9 items-center justify-center rounded-full border border-slate-200 dark:border-slate-600 text-[11px] font-semibold text-slate-600 dark:text-slate-300 transition peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500 peer-focus-visible:ring-offset-1 dark:peer-focus-visible:ring-offset-slate-800 peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white dark:peer-checked:border-brand-500 dark:peer-checked:bg-brand-500 peer-disabled:cursor-not-allowed peer-disabled:opacity-40';
+    @endphp
+    <aside id="schedule-drawer" class="fixed inset-y-0 right-0 z-50 flex w-full max-w-md translate-x-full transform flex-col bg-white dark:bg-slate-800 shadow-2xl transition-transform duration-200" aria-hidden="true">
+        <div class="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-700 px-4 py-3">
+            <div class="min-w-0">
                 <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500" id="drawer-store">{{ $store->name }}</p>
                 <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100" id="drawer-title">Nuevo</h2>
-                <p class="text-sm text-slate-500 dark:text-slate-400" id="drawer-context">—</p>
+                <p class="truncate text-sm text-slate-500 dark:text-slate-400" id="drawer-context">—</p>
             </div>
-            <button type="button" id="drawer-close" class="rounded-lg border border-slate-200 dark:border-slate-600 px-2 py-1 text-sm">✕</button>
+            <button type="button" id="drawer-close" class="rounded-lg border border-slate-200 dark:border-slate-600 px-2 py-1 text-sm" aria-label="Cerrar">✕</button>
         </div>
 
-        <div class="flex border-b border-slate-200 dark:border-slate-700 px-2 pt-2 gap-1">
+        <div class="flex shrink-0 gap-1 border-b border-slate-200 dark:border-slate-700 px-2 pt-2">
             <button type="button" class="drawer-tab flex-1 rounded-t-xl px-3 py-2 text-sm font-semibold" data-tab="shift">Turno</button>
             <button type="button" class="drawer-tab flex-1 rounded-t-xl px-3 py-2 text-sm font-semibold" data-tab="absence">Ausencia</button>
         </div>
 
-        <div class="flex-1 overflow-y-auto px-4 py-3 space-y-3">
-            <div id="drawer-errors" class="hidden rounded-xl bg-rose-50 dark:bg-rose-900/30 px-3 py-2 text-sm text-rose-800 dark:text-rose-200"></div>
+        <div class="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 py-3">
+            <div id="drawer-errors" class="mb-3 hidden shrink-0 rounded-xl bg-rose-50 dark:bg-rose-900/30 px-3 py-2 text-sm text-rose-800 dark:text-rose-200"></div>
 
-            <form id="form-shift" class="space-y-3">
+            <form id="form-shift" class="flex min-h-0 flex-1 flex-col gap-3">
                 @csrf
                 <input type="hidden" name="plan_version_id" value="{{ $draft->id }}">
                 <input type="hidden" name="shift_id" id="shift_id" value="">
                 <input type="hidden" name="date" id="shift_date" value="">
 
-                <label class="block text-xs font-semibold">Empleado
-                    <select name="employee_id" id="shift_employee_id" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                <label class="block shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">Empleado
+                    <select name="employee_id" id="shift_employee_id" class="{{ $drawerField }}">
                         <option value="">Sin asignar</option>
                         @foreach($employees as $e)
                             <option value="{{ $e->id }}">{{ $e->full_name }}</option>
@@ -273,71 +278,81 @@
                     </select>
                 </label>
 
-                <label class="block text-xs font-semibold">Fecha
-                    <input type="date" id="shift_date_display" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                <label class="block shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">Fecha
+                    <input type="date" id="shift_date_display" class="{{ $drawerField }}">
                 </label>
 
-                <label class="block text-xs font-semibold">Puesto
-                    <select name="schedule_role_id" id="shift_role_id" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
-                        <option value="">— Neutro —</option>
-                        @foreach($roles as $role)
-                            <option value="{{ $role->id }}" data-color="{{ $role->color }}">{{ $role->name }}</option>
-                        @endforeach
-                    </select>
-                </label>
-                <div id="role-color-preview" class="h-2 rounded-full bg-slate-300 dark:bg-slate-600"></div>
-
-                <div class="grid grid-cols-2 gap-2">
-                    <label class="text-xs font-semibold">Inicio
-                        <input type="time" name="start_time" id="shift_start" value="09:00" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                <div class="flex shrink-0 items-end gap-2">
+                    <label class="block min-w-0 flex-1 text-xs font-semibold text-slate-700 dark:text-slate-200">Puesto
+                        <select name="schedule_role_id" id="shift_role_id" class="{{ $drawerField }}">
+                            <option value="">— Neutro —</option>
+                            @foreach($roles as $role)
+                                <option value="{{ $role->id }}" data-color="{{ $role->color }}">{{ $role->name }}</option>
+                            @endforeach
+                        </select>
                     </label>
-                    <label class="text-xs font-semibold">Fin
-                        <input type="time" name="end_time" id="shift_end" value="17:00" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                    <span id="role-color-preview"
+                          class="mb-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-300 dark:bg-slate-600 text-[10px] font-bold text-white shadow-sm"
+                          title="Vista previa del color del puesto en el calendario"
+                          aria-label="Vista previa del color del puesto"
+                          role="img">N</span>
+                </div>
+
+                <div class="grid shrink-0 grid-cols-2 gap-2">
+                    <label class="text-xs font-semibold text-slate-700 dark:text-slate-200">Inicio
+                        <input type="time" name="start_time" id="shift_start" value="09:00" required class="{{ $drawerField }}">
+                    </label>
+                    <label class="text-xs font-semibold text-slate-700 dark:text-slate-200">Fin
+                        <input type="time" name="end_time" id="shift_end" value="17:00" required class="{{ $drawerField }}">
                     </label>
                 </div>
 
-                <details class="rounded-xl border border-slate-200 dark:border-slate-600 p-3">
-                    <summary class="cursor-pointer text-xs font-semibold">Franja 2 (turno partido)</summary>
+                <details class="shrink-0 rounded-xl border border-slate-200 dark:border-slate-600 p-3">
+                    <summary class="cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-200">Franja 2 (turno partido)</summary>
                     <div class="mt-2 grid grid-cols-2 gap-2">
-                        <label class="text-xs font-semibold">Inicio
-                            <input type="time" name="start_time_2" id="shift_start_2" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                        <label class="text-xs font-semibold text-slate-700 dark:text-slate-200">Inicio
+                            <input type="time" name="start_time_2" id="shift_start_2" class="{{ $drawerField }}">
                         </label>
-                        <label class="text-xs font-semibold">Fin
-                            <input type="time" name="end_time_2" id="shift_end_2" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                        <label class="text-xs font-semibold text-slate-700 dark:text-slate-200">Fin
+                            <input type="time" name="end_time_2" id="shift_end_2" class="{{ $drawerField }}">
                         </label>
                     </div>
                 </details>
 
-                <label class="block text-xs font-semibold">Descanso previsto (min)
-                    <input type="number" name="planned_break_minutes" id="shift_break" value="0" min="0" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                <label class="block shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">Descanso previsto (min)
+                    <input type="number" name="planned_break_minutes" id="shift_break" value="0" min="0" class="{{ $drawerField }}">
                 </label>
 
-                <p class="text-xs text-slate-500">Duración prevista: <span id="shift-duration" class="font-semibold text-slate-800 dark:text-slate-100">8:00</span></p>
+                <p class="shrink-0 text-xs text-slate-500 dark:text-slate-400">Duración prevista: <span id="shift-duration" class="font-semibold text-slate-800 dark:text-slate-100">8:00</span></p>
 
-                <fieldset>
-                    <legend class="text-xs font-semibold">Repetir en la semana</legend>
-                    <div class="mt-2 flex flex-wrap gap-2" id="shift-repeat">
-                        @foreach([1=>'L',2=>'M',3=>'X',4=>'J',5=>'V',6=>'S',7=>'D'] as $dow => $label)
-                            <label class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-600 px-2 py-1 text-xs">
-                                <input type="checkbox" name="repeat_weekdays[]" value="{{ $dow }}" class="shift-repeat-day"> {{ $label }}
+                <fieldset class="shrink-0">
+                    <div class="flex items-center justify-between gap-2">
+                        <legend class="text-xs font-semibold text-slate-700 dark:text-slate-200">Repetir en la semana</legend>
+                        <button type="button" id="shift-repeat-select-all" class="text-[11px] font-semibold text-brand-700 hover:underline dark:text-brand-300">Seleccionar todos</button>
+                    </div>
+                    <div class="mt-2 grid grid-cols-7 gap-1.5" id="shift-repeat" role="group" aria-label="Días de repetición del turno">
+                        @foreach($drawerWeekDays as $dow => $label)
+                            <label class="relative block cursor-pointer">
+                                <input type="checkbox" name="repeat_weekdays[]" value="{{ $dow }}" class="peer sr-only shift-repeat-day">
+                                <span class="{{ $weekdayToggle }}">{{ $label }}</span>
                             </label>
                         @endforeach
                     </div>
                 </fieldset>
 
-                <label class="block text-xs font-semibold">Notas
-                    <textarea name="notes" id="shift_notes" rows="2" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm"></textarea>
+                <label class="flex min-h-[7rem] flex-1 flex-col text-xs font-semibold text-slate-700 dark:text-slate-200">Notas
+                    <textarea name="notes" id="shift_notes" rows="3" class="{{ $drawerField }} min-h-[6rem] flex-1 resize-none"></textarea>
                 </label>
             </form>
 
-            <form id="form-absence" class="space-y-3 hidden">
+            <form id="form-absence" class="hidden min-h-0 flex-1 flex-col gap-3">
                 @csrf
                 <input type="hidden" name="plan_version_id" value="{{ $draft->id }}">
                 <input type="hidden" name="absence_id" id="absence_id" value="">
                 <input type="hidden" name="date" id="absence_date" value="">
 
-                <label class="block text-xs font-semibold">Empleado
-                    <select name="employee_id" id="absence_employee_id" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                <label class="block shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">Empleado
+                    <select name="employee_id" id="absence_employee_id" required class="{{ $drawerField }}">
                         <option value="">Seleccionar…</option>
                         @foreach($employees as $e)
                             <option value="{{ $e->id }}">{{ $e->full_name }}</option>
@@ -345,48 +360,52 @@
                     </select>
                 </label>
 
-                <label class="block text-xs font-semibold">Fecha
-                    <input type="date" id="absence_date_display" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                <label class="block shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">Fecha
+                    <input type="date" id="absence_date_display" class="{{ $drawerField }}">
                 </label>
 
-                <label class="block text-xs font-semibold">Tipo (siempre gris en calendario)
-                    <select name="absence_type_id" id="absence_type_id" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                <label class="block shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">Tipo (siempre gris en calendario)
+                    <select name="absence_type_id" id="absence_type_id" required class="{{ $drawerField }}">
                         @foreach($absenceTypes as $t)
                             <option value="{{ $t->id }}" data-mode="{{ $t->default_coverage_mode ?? 'day' }}">{{ $t->name }}</option>
                         @endforeach
                     </select>
                 </label>
 
-                <label class="block text-xs font-semibold">Modalidad
-                    <select name="coverage_mode" id="absence_mode" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                <label class="block shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">Modalidad
+                    <select name="coverage_mode" id="absence_mode" class="{{ $drawerField }}">
                         <option value="day">Todo el día</option>
                         <option value="half">Medio día</option>
                         <option value="custom">Personalizar horas</option>
                     </select>
                 </label>
 
-                <label class="block text-xs font-semibold hidden" id="absence-hours-wrap">Horas
-                    <input type="number" name="custom_hours" id="absence_hours" min="0.5" step="0.5" value="8" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                <label class="block shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200 hidden" id="absence-hours-wrap">Horas
+                    <input type="number" name="custom_hours" id="absence_hours" min="0.5" step="0.5" value="8" class="{{ $drawerField }}">
                 </label>
 
-                <fieldset>
-                    <legend class="text-xs font-semibold">Repetir en la semana</legend>
-                    <div class="mt-2 flex flex-wrap gap-2">
-                        @foreach([1=>'L',2=>'M',3=>'X',4=>'J',5=>'V',6=>'S',7=>'D'] as $dow => $label)
-                            <label class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-600 px-2 py-1 text-xs">
-                                <input type="checkbox" name="repeat_weekdays[]" value="{{ $dow }}" class="absence-repeat-day"> {{ $label }}
+                <fieldset class="shrink-0">
+                    <div class="flex items-center justify-between gap-2">
+                        <legend class="text-xs font-semibold text-slate-700 dark:text-slate-200">Repetir en la semana</legend>
+                        <button type="button" id="absence-repeat-select-all" class="text-[11px] font-semibold text-brand-700 hover:underline dark:text-brand-300">Seleccionar todos</button>
+                    </div>
+                    <div class="mt-2 grid grid-cols-7 gap-1.5" role="group" aria-label="Días de repetición de la ausencia">
+                        @foreach($drawerWeekDays as $dow => $label)
+                            <label class="relative block cursor-pointer">
+                                <input type="checkbox" name="repeat_weekdays[]" value="{{ $dow }}" class="peer sr-only absence-repeat-day">
+                                <span class="{{ $weekdayToggle }}">{{ $label }}</span>
                             </label>
                         @endforeach
                     </div>
                 </fieldset>
 
-                <label class="block text-xs font-semibold">Notas
-                    <textarea name="notes" id="absence_notes" rows="2" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm"></textarea>
+                <label class="flex min-h-[7rem] flex-1 flex-col text-xs font-semibold text-slate-700 dark:text-slate-200">Notas
+                    <textarea name="notes" id="absence_notes" rows="3" class="{{ $drawerField }} min-h-[6rem] flex-1 resize-none"></textarea>
                 </label>
             </form>
         </div>
 
-        <div class="border-t border-slate-200 dark:border-slate-700 px-4 py-3 flex flex-wrap gap-2 justify-end bg-slate-50 dark:bg-slate-900/40">
+        <div class="flex shrink-0 flex-wrap justify-end gap-2 border-t border-slate-200 dark:border-slate-700 bg-slate-50 px-4 py-3 dark:bg-slate-900/40">
             <button type="button" id="drawer-cancel" class="rounded-xl border border-slate-200 dark:border-slate-600 px-4 py-2 text-sm font-semibold">Cancelar</button>
             <button type="button" id="drawer-save" class="rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white">Guardar</button>
         </div>
@@ -414,6 +433,6 @@
 </div>
 
 @if($canEdit)
-<script src="{{ asset('workforce/js/schedule-editor.js') }}?v=9" defer></script>
+<script src="{{ asset('workforce/js/schedule-editor.js') }}?v=12" defer></script>
 @endif
 @endsection

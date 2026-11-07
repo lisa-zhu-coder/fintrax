@@ -6,6 +6,7 @@ use App\Models\WorkforceSchedulePlan;
 use App\Models\WorkforceSchedulePlanVersion;
 use App\Models\WorkforceScheduleShift;
 use App\Models\WorkforceWorkday;
+use App\Support\Workforce\WorkforceDateTime;
 use App\Workforce\ValidationMatchStatus;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
@@ -71,10 +72,11 @@ final class WorkdayShiftMatchingService
      */
     public function matchWorkday(WorkforceWorkday $workday, ?WorkforceSchedulePlanVersion $version = null): array
     {
-        $tz = $workday->timezone ?: 'Europe/Madrid';
-        $opened = CarbonImmutable::parse($workday->opened_at, $tz);
+        $tz = WorkforceDateTime::displayTimezone($workday->timezone);
+        // opened_at/closed_at son instantes UTC; convertir a zona local sin reinterpretar naive.
+        $opened = WorkforceDateTime::toLocal($workday->opened_at, $tz) ?? CarbonImmutable::now($tz);
         $closed = $workday->closed_at
-            ? CarbonImmutable::parse($workday->closed_at, $tz)
+            ? (WorkforceDateTime::toLocal($workday->closed_at, $tz) ?? $opened)
             : CarbonImmutable::now($tz);
 
         $version ??= $this->resolvePlanVersionForDate(
@@ -206,13 +208,16 @@ final class WorkdayShiftMatchingService
     ): int {
         $total = 0;
         foreach ($shift->slots as $slot) {
-            $start = CarbonImmutable::parse($slot->starts_at);
-            $end = CarbonImmutable::parse($slot->ends_at);
-            if ($end->lessThanOrEqualTo($start)) {
+            $start = WorkforceDateTime::civil($slot->getRawOriginal('starts_at') ?? $slot->starts_at);
+            $end = WorkforceDateTime::civil($slot->getRawOriginal('ends_at') ?? $slot->ends_at);
+            if (! $start || ! $end || $end->lessThanOrEqualTo($start)) {
                 continue;
             }
-            $overlapStart = $start->greaterThan($windowStart) ? $start : $windowStart;
-            $overlapEnd = $end->lessThan($windowEnd) ? $end : $windowEnd;
+            // Comparar en la misma escala civil/local que la ventana de jornada.
+            $ws = $windowStart->timezone($start->timezoneName);
+            $we = $windowEnd->timezone($start->timezoneName);
+            $overlapStart = $start->greaterThan($ws) ? $start : $ws;
+            $overlapEnd = $end->lessThan($we) ? $end : $we;
             if ($overlapEnd->greaterThan($overlapStart)) {
                 $total += $overlapEnd->getTimestamp() - $overlapStart->getTimestamp();
             }
@@ -241,10 +246,15 @@ final class WorkdayShiftMatchingService
             'slots' => $shift->slots
                 ->sortBy('sort_order')
                 ->values()
-                ->map(fn ($s) => [
-                    'starts_at' => CarbonImmutable::parse($s->starts_at)->format('Y-m-d H:i:s'),
-                    'ends_at' => CarbonImmutable::parse($s->ends_at)->format('Y-m-d H:i:s'),
-                ])
+                ->map(function ($s) {
+                    $start = WorkforceDateTime::civil($s->getRawOriginal('starts_at') ?? $s->starts_at);
+                    $end = WorkforceDateTime::civil($s->getRawOriginal('ends_at') ?? $s->ends_at);
+
+                    return [
+                        'starts_at' => $start?->format('Y-m-d H:i:s'),
+                        'ends_at' => $end?->format('Y-m-d H:i:s'),
+                    ];
+                })
                 ->all(),
             'overlap_seconds' => $overlapSeconds,
         ];
@@ -275,9 +285,9 @@ final class WorkdayShiftMatchingService
             }
             $slotsForDay = [];
             foreach ($shift->slots as $slot) {
-                $start = CarbonImmutable::parse($slot->starts_at);
-                $end = CarbonImmutable::parse($slot->ends_at);
-                if ($end->lessThanOrEqualTo($dayStart) || $start->greaterThanOrEqualTo($dayEnd)) {
+                $start = WorkforceDateTime::civil($slot->getRawOriginal('starts_at') ?? $slot->starts_at);
+                $end = WorkforceDateTime::civil($slot->getRawOriginal('ends_at') ?? $slot->ends_at);
+                if (! $start || ! $end || $end->lessThanOrEqualTo($dayStart) || $start->greaterThanOrEqualTo($dayEnd)) {
                     continue;
                 }
                 $slotsForDay[] = [
@@ -345,9 +355,9 @@ final class WorkdayShiftMatchingService
                 return false;
             }
             foreach ($shift->slots as $slot) {
-                $start = CarbonImmutable::parse($slot->starts_at);
-                $end = CarbonImmutable::parse($slot->ends_at);
-                if ($end->greaterThan($dayStart) && $start->lessThan($dayEnd)) {
+                $start = WorkforceDateTime::civil($slot->getRawOriginal('starts_at') ?? $slot->starts_at);
+                $end = WorkforceDateTime::civil($slot->getRawOriginal('ends_at') ?? $slot->ends_at);
+                if ($start && $end && $end->greaterThan($dayStart) && $start->lessThan($dayEnd)) {
                     return true;
                 }
             }

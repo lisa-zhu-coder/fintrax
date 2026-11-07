@@ -4,7 +4,10 @@
 
 @section('content')
 @php
+    use App\Support\Workforce\TimeControlNav;
     $tz = $workday->timezone ?: 'Europe/Madrid';
+    $returnContext = $returnContext ?? null;
+    $validationBackUrl = $returnContext ? TimeControlNav::validationReturnUrl($returnContext) : null;
     $typeLabels = [
         'clock_in' => 'Entrada',
         'break_start' => 'Inicio descanso',
@@ -15,7 +18,9 @@
 <div class="space-y-6">
     <header class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
         <nav class="mb-1 text-xs text-slate-500 dark:text-slate-400">
-            <a href="{{ route('workforce.corrections.index') }}" class="hover:text-brand-600">Correcciones</a>
+            <a href="{{ route('workforce.time-control') }}" class="hover:text-brand-600">Control horario</a>
+            <span class="mx-1">/</span>
+            <a href="{{ route('workforce.corrections.index') }}" class="hover:text-brand-600">Incidencias</a>
             <span class="mx-1">/</span>
             <span class="text-slate-700 dark:text-slate-300">#{{ $correction->id }}</span>
         </nav>
@@ -198,8 +203,11 @@
     @endif
 
     <div class="flex flex-wrap gap-2">
+        @if($validationBackUrl)
+            <a href="{{ $validationBackUrl }}" class="rounded-xl bg-[#25AD9F] px-4 py-2 text-sm font-semibold text-white hover:opacity-90">Volver a validación</a>
+        @endif
         <a href="{{ route('workforce.workdays.show', $workday) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-4 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Ver jornada</a>
-        <a href="{{ route('workforce.corrections.index') }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-4 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Listado de correcciones</a>
+        <a href="{{ route('workforce.corrections.index', ['store_id' => $correction->store_id, 'employee_id' => $correction->employee_id]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-4 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Listado de incidencias</a>
     </div>
 </div>
 @endsection

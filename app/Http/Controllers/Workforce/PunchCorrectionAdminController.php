@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Workforce;
 
 use App\Http\Controllers\Concerns\EnforcesStoreScope;
 use App\Http\Controllers\Controller;
+use App\Models\Employee;
 use App\Models\WorkforcePunchCorrection;
 use App\Models\WorkforceWorkday;
 use App\Services\Workforce\EffectiveWorkdayService;
 use App\Services\Workforce\PunchCorrectionService;
+use App\Support\Workforce\TimeControlNav;
 use App\Workforce\CorrectionAction;
 use App\Workforce\CorrectionStatus;
 use App\Workforce\PunchType;
@@ -33,7 +35,12 @@ class PunchCorrectionAdminController extends Controller
     public function index(Request $request): View
     {
         $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
-        $status = $request->input('status', CorrectionStatus::PENDING);
+        $employeeId = $request->filled('employee_id') ? (int) $request->input('employee_id') : null;
+        $dateFrom = $request->input('date_from');
+        $dateTo = $request->input('date_to');
+        $status = $request->has('status')
+            ? $request->input('status')
+            : CorrectionStatus::PENDING;
 
         $query = WorkforcePunchCorrection::query()
             ->with(['employee:id,full_name', 'store:id,name', 'requester:id,name', 'reviewer:id,name', 'workday'])
@@ -41,34 +48,65 @@ class PunchCorrectionAdminController extends Controller
 
         $this->scopeStoreForCurrentUser($query, 'store_id', $storeId);
 
+        if ($employeeId) {
+            $query->where('employee_id', $employeeId);
+        }
+        if ($dateFrom) {
+            $query->whereDate('created_at', '>=', $dateFrom);
+        }
+        if ($dateTo) {
+            $query->whereDate('created_at', '<=', $dateTo);
+        }
         if ($status && in_array($status, CorrectionStatus::all(), true)) {
             $query->where('status', $status);
         }
 
         $corrections = $query->paginate(30)->withQueryString();
         $stores = $this->storesForCurrentUser()->sortBy('name')->values();
+        $employees = Employee::query()
+            ->orderBy('full_name')
+            ->when($storeId, function ($q) use ($storeId) {
+                $q->whereHas('stores', fn ($sq) => $sq->where('stores.id', $storeId));
+            })
+            ->limit(500)
+            ->get(['id', 'full_name']);
+
+        $pendingQ = WorkforcePunchCorrection::query()->where('status', CorrectionStatus::PENDING);
+        $this->scopeStoreForCurrentUser($pendingQ, 'store_id', $storeId);
+        $pendingCount = $pendingQ->count();
 
         return view('workforce.admin.corrections.index', [
             'corrections' => $corrections,
             'stores' => $stores,
+            'employees' => $employees,
+            'pendingCount' => $pendingCount,
             'filters' => [
                 'store_id' => $storeId,
+                'employee_id' => $employeeId,
+                'date_from' => $dateFrom,
+                'date_to' => $dateTo,
                 'status' => $status,
             ],
             'canCorrect' => auth()->user()?->hasPermission('hr.workforce_punches.correct') ?? false,
+            'activeTab' => TimeControlNav::TAB_INCIDENTS,
         ]);
     }
 
-    public function create(int $workday): View
+    public function create(Request $request, int $workday): View
     {
         $model = $this->loadAuthorizedWorkday($workday);
         $resolved = $this->effective->resolve($model);
+        $returnContext = TimeControlNav::parseReturnContext($request);
+        if ($returnContext) {
+            TimeControlNav::rememberReturnContext($returnContext);
+        }
 
         return view('workforce.admin.corrections.create', [
             'workday' => $model,
             'resolved' => $resolved,
             'actions' => CorrectionAction::all(),
             'punchTypes' => PunchType::all(),
+            'returnContext' => $returnContext,
         ]);
     }
 
@@ -83,10 +121,27 @@ class PunchCorrectionAdminController extends Controller
             'corrected_at' => ['nullable', 'date'],
             'reason' => ['required', 'string', 'min:3', 'max:2000'],
             'notes' => ['nullable', 'string', 'max:2000'],
+            'return_to' => ['nullable', 'string'],
+            'return_store_id' => ['nullable', 'integer'],
+            'return_week' => ['nullable', 'date'],
+            'return_employee_id' => ['nullable', 'integer'],
+            'return_workday_id' => ['nullable', 'integer'],
         ]);
 
+        $returnContext = TimeControlNav::parseReturnContext($request);
+        if ($returnContext) {
+            TimeControlNav::rememberReturnContext($returnContext);
+        }
+
         try {
-            $correction = $this->corrections->request($model, $request->user(), $data);
+            $correction = $this->corrections->request($model, $request->user(), [
+                'action' => $data['action'],
+                'punch_event_id' => $data['punch_event_id'] ?? null,
+                'corrected_type' => $data['corrected_type'] ?? null,
+                'corrected_at' => $data['corrected_at'] ?? null,
+                'reason' => $data['reason'],
+                'notes' => $data['notes'] ?? null,
+            ]);
         } catch (ValidationException $e) {
             throw $e;
         }
@@ -96,7 +151,7 @@ class PunchCorrectionAdminController extends Controller
             ->with('status', 'Solicitud de corrección registrada. Pendiente de aprobación.');
     }
 
-    public function show(int $correction): View
+    public function show(Request $request, int $correction): View
     {
         $model = WorkforcePunchCorrection::query()
             ->with([
@@ -129,6 +184,9 @@ class PunchCorrectionAdminController extends Controller
             && $isSelf
             && $isSole;
 
+        $returnContext = TimeControlNav::parseReturnContext($request)
+            ?? session('time_control_return');
+
         return view('workforce.admin.corrections.show', [
             'correction' => $model,
             'workday' => $workday,
@@ -136,6 +194,7 @@ class PunchCorrectionAdminController extends Controller
             'after' => $after,
             'canReview' => $canReview,
             'canSoleSelfReview' => $canSoleSelfReview,
+            'returnContext' => is_array($returnContext) ? $returnContext : null,
         ]);
     }
 
@@ -154,9 +213,10 @@ class PunchCorrectionAdminController extends Controller
             $request->boolean('confirm_sole_reviewer'),
         );
 
-        return redirect()
-            ->route('workforce.corrections.show', $model)
-            ->with('status', 'Corrección aprobada. Los eventos originales no se han modificado. Esto no implica cálculo laboral definitivo (Fase 4.4).');
+        return $this->redirectAfterCorrectionResolution(
+            $model,
+            'Corrección aprobada. Los eventos originales no se han modificado. Esto no implica cálculo laboral definitivo (Fase 4.4).'
+        );
     }
 
     public function reject(Request $request, int $correction): RedirectResponse
@@ -168,9 +228,28 @@ class PunchCorrectionAdminController extends Controller
 
         $this->corrections->reject($model, $request->user(), $data['resolution_notes'] ?? null);
 
+        return $this->redirectAfterCorrectionResolution($model, 'Corrección rechazada.');
+    }
+
+    private function redirectAfterCorrectionResolution(WorkforcePunchCorrection $model, string $status): RedirectResponse
+    {
+        $return = session('time_control_return');
+        if (is_array($return) && ($return['return_to'] ?? null) === 'validation') {
+            TimeControlNav::forgetReturnContext();
+
+            return redirect()
+                ->to(TimeControlNav::validationReturnUrl([
+                    'store_id' => $return['store_id'] ?? $model->store_id,
+                    'week' => $return['week'] ?? null,
+                    'employee_id' => $return['employee_id'] ?? $model->employee_id,
+                    'workday_id' => $return['workday_id'] ?? $model->workday_id,
+                ]))
+                ->with('status', $status);
+        }
+
         return redirect()
             ->route('workforce.corrections.show', $model)
-            ->with('status', 'Corrección rechazada.');
+            ->with('status', $status);
     }
 
     private function loadAuthorizedWorkday(int $workdayId): WorkforceWorkday

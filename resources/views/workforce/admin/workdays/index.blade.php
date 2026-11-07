@@ -1,22 +1,34 @@
 @extends('layouts.app')
 
-@section('title', 'Fichajes y jornadas')
+@section('title', 'Control horario · Registros')
 
 @section('content')
+@php
+    use App\Support\Workforce\TimeControlNav;
+    $tabContext = [
+        'store_id' => $filters['store_id'] ?? null,
+        'employee_id' => $filters['employee_id'] ?? null,
+        'date_from' => $filters['date_from'] ?? null,
+        'date_to' => $filters['date_to'] ?? null,
+        'status' => $filters['status'] ?? null,
+    ];
+@endphp
 <div class="space-y-6">
-    <header class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
+    <header class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
                 <nav class="mb-1 text-xs text-slate-500 dark:text-slate-400">
                     <span>RR.HH.</span>
                     <span class="mx-1">/</span>
-                    <span class="text-slate-700 dark:text-slate-300">Fichajes y jornadas</span>
+                    <a href="{{ route('workforce.time-control') }}" class="hover:text-brand-600">Control horario</a>
+                    <span class="mx-1">/</span>
+                    <span class="text-slate-700 dark:text-slate-300">Registros</span>
                 </nav>
-                <h1 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Fichajes y jornadas</h1>
+                <h1 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Control horario</h1>
                 <p class="text-sm text-slate-500 dark:text-slate-400">Consulta de jornadas y eventos de fichaje. Los registros originales no se modifican desde aquí.</p>
             </div>
             <div class="flex flex-wrap gap-2">
-                <a href="{{ route('workforce.corrections.index', ['status' => 'pending']) }}" class="inline-flex items-center gap-2 rounded-xl border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-900/20 px-4 py-2 text-sm font-semibold text-orange-800 dark:text-orange-200 hover:bg-orange-100 dark:hover:bg-orange-900/40">
+                <a href="{{ route('workforce.corrections.index', array_filter(['store_id' => $filters['store_id'] ?? null, 'status' => 'pending'])) }}" class="inline-flex items-center gap-2 rounded-xl border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-900/20 px-4 py-2 text-sm font-semibold text-orange-800 dark:text-orange-200 hover:bg-orange-100 dark:hover:bg-orange-900/40">
                     Correcciones pendientes
                     @if(($pendingCorrectionsCount ?? 0) > 0)
                         <span class="rounded-full bg-orange-600 px-2 py-0.5 text-xs text-white">{{ $pendingCorrectionsCount }}</span>
@@ -24,6 +36,11 @@
                 </a>
             </div>
         </div>
+        @include('workforce.admin.time-control._tabs', [
+            'activeTab' => TimeControlNav::TAB_RECORDS,
+            'tabContext' => $tabContext,
+            'pendingIncidentsBadge' => $pendingCorrectionsCount ?? null,
+        ])
     </header>
 
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -175,10 +192,22 @@
                             </div>
                         </td>
                         <td class="px-4 py-3 text-right">
-                            <a href="{{ route('workforce.workdays.show', $workday) }}" class="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 dark:text-brand-400 hover:underline">
-                                <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg>
-                                <span>Detalle</span>
-                            </a>
+                            <div class="inline-flex flex-col items-end gap-1">
+                                <a href="{{ route('workforce.workdays.show', $workday) }}" class="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 dark:text-brand-400 hover:underline">
+                                    <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg>
+                                    <span>Detalle</span>
+                                </a>
+                                @if($workday->corrections->isNotEmpty())
+                                    <a href="{{ route('workforce.corrections.index', [
+                                        'store_id' => $workday->store_id,
+                                        'employee_id' => $workday->employee_id,
+                                        'date_from' => $workday->opened_at?->timezone($tz)->toDateString(),
+                                        'date_to' => $workday->opened_at?->timezone($tz)->toDateString(),
+                                    ]) }}" class="text-[11px] font-semibold text-orange-700 dark:text-orange-300 hover:underline">
+                                        {{ $workday->corrections->count() }} corrección(es)
+                                    </a>
+                                @endif
+                            </div>
                         </td>
                     </tr>
                 @empty

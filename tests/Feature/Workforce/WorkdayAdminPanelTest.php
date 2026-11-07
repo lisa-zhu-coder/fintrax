@@ -134,7 +134,7 @@ class WorkdayAdminPanelTest extends TestCase
         $response->assertSee('Empleado A1');
         $response->assertSee('Empleado A2');
         $response->assertDontSee('Empleado B');
-        $response->assertSee('Fichajes y jornadas');
+        $response->assertSee('Control horario');
     }
 
     public function test_admin_store_filter_is_applied(): void

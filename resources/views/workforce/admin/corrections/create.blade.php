@@ -4,9 +4,14 @@
 
 @section('content')
 @php
+    use App\Support\Workforce\TimeControlNav;
     use App\Workforce\CorrectionAction;
     use App\Workforce\PunchType;
     $tz = $workday->timezone ?: 'Europe/Madrid';
+    $returnContext = $returnContext ?? null;
+    $backUrl = $returnContext
+        ? TimeControlNav::validationReturnUrl($returnContext)
+        : route('workforce.workdays.show', $workday);
     $typeLabels = [
         PunchType::CLOCK_IN => 'Entrada',
         PunchType::BREAK_START => 'Inicio descanso',
@@ -17,9 +22,13 @@
 <div class="space-y-6">
     <header class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
         <nav class="mb-1 text-xs text-slate-500 dark:text-slate-400">
-            <a href="{{ route('workforce.workdays.index') }}" class="hover:text-brand-600">Fichajes y jornadas</a>
+            <a href="{{ route('workforce.time-control') }}" class="hover:text-brand-600">Control horario</a>
             <span class="mx-1">/</span>
-            <a href="{{ route('workforce.workdays.show', $workday) }}" class="hover:text-brand-600">Detalle</a>
+            @if($returnContext)
+                <a href="{{ $backUrl }}" class="hover:text-brand-600">Validación</a>
+            @else
+                <a href="{{ route('workforce.workdays.show', $workday) }}" class="hover:text-brand-600">Registros</a>
+            @endif
             <span class="mx-1">/</span>
             <span class="text-slate-700 dark:text-slate-300">Solicitar corrección</span>
         </nav>
@@ -27,6 +36,9 @@
         <p class="text-sm text-slate-500 dark:text-slate-400">
             {{ $workday->employee?->full_name }} · {{ $workday->store?->name }} · {{ $workday->opened_at?->timezone($tz)->format('d/m/Y') }}
         </p>
+        @if($returnContext)
+            <p class="mt-1 text-xs text-brand-700 dark:text-brand-300">Contexto conservado desde Validación · tras guardar podrás volver a la misma jornada.</p>
+        @endif
     </header>
 
     <div class="overflow-x-auto rounded-2xl bg-white dark:bg-slate-800 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
@@ -64,6 +76,13 @@
 
     <form method="POST" action="{{ route('workforce.corrections.store', $workday) }}" class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700 space-y-4">
         @csrf
+        @if($returnContext)
+            <input type="hidden" name="return_to" value="validation">
+            <input type="hidden" name="return_store_id" value="{{ $returnContext['store_id'] ?? $workday->store_id }}">
+            <input type="hidden" name="return_week" value="{{ $returnContext['week'] ?? '' }}">
+            <input type="hidden" name="return_employee_id" value="{{ $returnContext['employee_id'] ?? $workday->employee_id }}">
+            <input type="hidden" name="return_workday_id" value="{{ $returnContext['workday_id'] ?? $workday->id }}">
+        @endif
         <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Datos de la solicitud</h2>
 
         @if($errors->any())
@@ -125,7 +144,9 @@
 
         <div class="flex flex-wrap gap-2 pt-2">
             <button type="submit" class="rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Enviar solicitud</button>
-            <a href="{{ route('workforce.workdays.show', $workday) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-4 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Cancelar</a>
+            <a href="{{ $backUrl }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-4 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
+                {{ $returnContext ? 'Volver a validación' : 'Cancelar' }}
+            </a>
         </div>
     </form>
 </div>

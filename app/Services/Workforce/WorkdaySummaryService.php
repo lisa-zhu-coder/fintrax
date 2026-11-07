@@ -30,6 +30,11 @@ final class WorkdaySummaryService
      *   clock_out: ?CarbonImmutable,
      *   breaks: list<array{start: CarbonImmutable, end: ?CarbonImmutable}>,
      *   breaks_label: string,
+     *   work_intervals: list<array{start: CarbonImmutable, end: ?CarbonImmutable, incomplete: bool}>,
+     *   elapsed_seconds: int,
+     *   elapsed_hours_label: string,
+     *   break_seconds: int,
+     *   break_hours_label: string,
      *   worked_seconds: int,
      *   worked_hours_label: string,
      *   is_incomplete: bool,
@@ -50,10 +55,12 @@ final class WorkdaySummaryService
             : $workday->punchEvents()->orderBy('origin_recorded_at')->orderBy('id')->get();
 
         $ordered = $allEvents
-            ->sortBy([
-                fn (WorkforcePunchEvent $e) => $e->origin_recorded_at?->timestamp ?? 0,
-                fn (WorkforcePunchEvent $e) => $e->id,
-            ])
+            ->sort(function (WorkforcePunchEvent $a, WorkforcePunchEvent $b) {
+                $ta = $a->origin_recorded_at?->getTimestamp() ?? 0;
+                $tb = $b->origin_recorded_at?->getTimestamp() ?? 0;
+
+                return $ta <=> $tb ?: ((int) $a->id <=> (int) $b->id);
+            })
             ->values();
 
         $countable = $ordered->filter(fn (WorkforcePunchEvent $e) => in_array(
@@ -65,9 +72,17 @@ final class WorkdaySummaryService
         $clockIn = $this->firstOfType($countable, PunchType::CLOCK_IN);
         $clockOut = $this->lastOfType($countable, PunchType::CLOCK_OUT);
         $breaks = $this->breakIntervals($countable);
+        $workIntervals = $this->workIntervals($countable);
 
-        $workedSeconds = $this->computeWorkedSeconds($clockIn, $clockOut, $breaks, $workday);
-        $isIncomplete = $this->isIncomplete($workday, $clockIn, $clockOut, $breaks);
+        $elapsedSeconds = $this->computeElapsedSeconds($clockIn, $clockOut, $workday);
+        $breakSeconds = $this->computeBreakSeconds($breaks);
+        $workedSeconds = $this->computeWorkedSecondsFromIntervals($workIntervals, $workday);
+        // Compatibilidad: si no hay intervalos parseables, conservar cálculo span−breaks.
+        if ($workIntervals === [] && $clockIn) {
+            $workedSeconds = $this->computeWorkedSeconds($clockIn, $clockOut, $breaks, $workday);
+        }
+        $isIncomplete = $this->isIncomplete($workday, $clockIn, $clockOut, $breaks)
+            || $this->hasOpenWorkInterval($workIntervals);
         $hasOpenBreak = $this->hasOpenBreak($breaks);
         $hasPendingReview = $ordered->contains(
             fn (WorkforcePunchEvent $e) => $e->sync_status === PunchSyncStatus::PENDING_REVIEW
@@ -83,6 +98,11 @@ final class WorkdaySummaryService
             'clock_out' => $clockOut,
             'breaks' => $breaks,
             'breaks_label' => $this->formatBreaksLabel($breaks),
+            'work_intervals' => $workIntervals,
+            'elapsed_seconds' => $elapsedSeconds,
+            'elapsed_hours_label' => $this->formatDuration($elapsedSeconds),
+            'break_seconds' => $breakSeconds,
+            'break_hours_label' => $this->formatDuration($breakSeconds),
             'worked_seconds' => $workedSeconds,
             'worked_hours_label' => $this->formatDuration($workedSeconds),
             'is_incomplete' => $isIncomplete,
@@ -122,12 +142,18 @@ final class WorkdaySummaryService
                 [PunchSyncStatus::ACCEPTED, PunchSyncStatus::PENDING_REVIEW],
                 true
             ))
-            ->sortBy(fn (array $e) => $e['at']->timestamp)
+            ->sort(function (array $a, array $b) {
+                $ta = $a['at']->getTimestamp();
+                $tb = $b['at']->getTimestamp();
+
+                return $ta <=> $tb;
+            })
             ->values();
 
         $clockIn = $this->firstAtOfType($countable, PunchType::CLOCK_IN);
         $clockOut = $this->lastAtOfType($countable, PunchType::CLOCK_OUT);
         $breaks = $this->breakIntervalsFromArrays($countable);
+        $workIntervals = $this->workIntervalsFromArrays($countable);
 
         $proxy = clone $workday;
         if ($derivedStatus) {
@@ -137,8 +163,14 @@ final class WorkdaySummaryService
             }
         }
 
-        $workedSeconds = $this->computeWorkedSeconds($clockIn, $clockOut, $breaks, $proxy);
-        $isIncomplete = $this->isIncomplete($proxy, $clockIn, $clockOut, $breaks);
+        $elapsedSeconds = $this->computeElapsedSeconds($clockIn, $clockOut, $proxy);
+        $breakSeconds = $this->computeBreakSeconds($breaks);
+        $workedSeconds = $this->computeWorkedSecondsFromIntervals($workIntervals, $proxy);
+        if ($workIntervals === [] && $clockIn) {
+            $workedSeconds = $this->computeWorkedSeconds($clockIn, $clockOut, $breaks, $proxy);
+        }
+        $isIncomplete = $this->isIncomplete($proxy, $clockIn, $clockOut, $breaks)
+            || $this->hasOpenWorkInterval($workIntervals);
         $hasOpenBreak = $this->hasOpenBreak($breaks);
         $hasPendingReview = $countable->contains(
             fn (array $e) => ($e['sync_status'] ?? '') === PunchSyncStatus::PENDING_REVIEW
@@ -151,6 +183,11 @@ final class WorkdaySummaryService
             'clock_out' => $clockOut,
             'breaks' => $breaks,
             'breaks_label' => $this->formatBreaksLabel($breaks),
+            'work_intervals' => $workIntervals,
+            'elapsed_seconds' => $elapsedSeconds,
+            'elapsed_hours_label' => $this->formatDuration($elapsedSeconds),
+            'break_seconds' => $breakSeconds,
+            'break_hours_label' => $this->formatDuration($breakSeconds),
             'worked_seconds' => $workedSeconds,
             'worked_hours_label' => $this->formatDuration($workedSeconds),
             'is_incomplete' => $isIncomplete,
@@ -271,6 +308,149 @@ final class WorkdaySummaryService
         }
 
         return $intervals;
+    }
+
+    /**
+     * Intervalos registrados de trabajo (no pausa) a partir de la secuencia de eventos.
+     * CLOCK_IN / BREAK_END abren; BREAK_START / CLOCK_OUT cierran.
+     * El hueco entre franjas (pausa fuera de trabajo) no forma parte de ningún intervalo.
+     *
+     * @param  Collection<int, WorkforcePunchEvent>  $events
+     * @return list<array{start: CarbonImmutable, end: ?CarbonImmutable, incomplete: bool}>
+     */
+    private function workIntervals(Collection $events): array
+    {
+        $typed = $events
+            ->filter(fn (WorkforcePunchEvent $e) => $e->origin_recorded_at !== null)
+            ->map(fn (WorkforcePunchEvent $e) => [
+                'type' => $e->type,
+                'at' => CarbonImmutable::instance($e->origin_recorded_at),
+            ])
+            ->values();
+
+        return $this->workIntervalsFromArrays($typed);
+    }
+
+    /**
+     * @param  Collection<int, array{type: string, at: CarbonImmutable}>  $events
+     * @return list<array{start: CarbonImmutable, end: ?CarbonImmutable, incomplete: bool}>
+     */
+    private function workIntervalsFromArrays(Collection $events): array
+    {
+        $intervals = [];
+        $openStart = null;
+
+        foreach ($events as $event) {
+            $type = $event['type'];
+            $at = $event['at'];
+
+            if ($type === PunchType::CLOCK_IN || $type === PunchType::BREAK_END) {
+                // Si ya hay intervalo abierto (p.ej. break_end sin break_start previo), no fusionar.
+                if ($openStart === null) {
+                    $openStart = $at;
+                }
+                continue;
+            }
+
+            if ($type === PunchType::BREAK_START || $type === PunchType::CLOCK_OUT) {
+                if ($openStart !== null) {
+                    $intervals[] = [
+                        'start' => $openStart,
+                        'end' => $at,
+                        'incomplete' => false,
+                    ];
+                    $openStart = null;
+                }
+            }
+        }
+
+        if ($openStart !== null) {
+            $intervals[] = [
+                'start' => $openStart,
+                'end' => null,
+                'incomplete' => true,
+            ];
+        }
+
+        return $intervals;
+    }
+
+    /**
+     * @param  list<array{start: CarbonImmutable, end: ?CarbonImmutable, incomplete?: bool}>  $intervals
+     */
+    private function hasOpenWorkInterval(array $intervals): bool
+    {
+        foreach ($intervals as $interval) {
+            if ($interval['end'] === null || ! empty($interval['incomplete'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Tiempo transcurrido entre primera entrada y última salida (incluye pausas).
+     * No equivale a tiempo laboral computable ni a «presencia en establecimiento».
+     */
+    private function computeElapsedSeconds(
+        ?CarbonImmutable $clockIn,
+        ?CarbonImmutable $clockOut,
+        WorkforceWorkday $workday,
+    ): int {
+        $start = $clockIn
+            ?? ($workday->opened_at ? CarbonImmutable::instance($workday->opened_at) : null);
+        if (! $start) {
+            return 0;
+        }
+
+        $end = $clockOut
+            ?? ($workday->closed_at ? CarbonImmutable::instance($workday->closed_at) : null)
+            ?? ($workday->isOpen() ? CarbonImmutable::now($workday->timezone ?: 'Europe/Madrid') : null);
+
+        if (! $end || $end->lessThan($start)) {
+            return 0;
+        }
+
+        return (int) $start->diffInSeconds($end, true);
+    }
+
+    /**
+     * @param  list<array{start: CarbonImmutable, end: ?CarbonImmutable}>  $breaks
+     */
+    private function computeBreakSeconds(array $breaks): int
+    {
+        $seconds = 0;
+        foreach ($breaks as $break) {
+            if ($break['end'] === null) {
+                continue;
+            }
+            $seconds += (int) $break['start']->diffInSeconds($break['end'], true);
+        }
+
+        return max(0, $seconds);
+    }
+
+    /**
+     * @param  list<array{start: CarbonImmutable, end: ?CarbonImmutable, incomplete?: bool}>  $intervals
+     */
+    private function computeWorkedSecondsFromIntervals(array $intervals, WorkforceWorkday $workday): int
+    {
+        $seconds = 0;
+        $now = $workday->isOpen()
+            ? CarbonImmutable::now($workday->timezone ?: 'Europe/Madrid')
+            : null;
+
+        foreach ($intervals as $interval) {
+            $start = $interval['start'];
+            $end = $interval['end'] ?? $now;
+            if (! $end || $end->lessThan($start)) {
+                continue;
+            }
+            $seconds += (int) $start->diffInSeconds($end, true);
+        }
+
+        return max(0, $seconds);
     }
 
     /**

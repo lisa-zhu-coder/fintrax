@@ -145,6 +145,90 @@ class WorkdaySummaryServiceTest extends TestCase
         $this->assertFalse($summary['has_open_break']);
         $this->assertSame([], $summary['incidents']);
         $this->assertSame('8:00', $summary['worked_hours_label']);
+        $this->assertCount(1, $summary['work_intervals']);
+        $this->assertSame('09:00', $summary['work_intervals'][0]['start']->timezone('Europe/Madrid')->format('H:i'));
+        $this->assertSame('17:00', $summary['work_intervals'][0]['end']->timezone('Europe/Madrid')->format('H:i'));
+    }
+
+    public function test_split_shift_builds_two_work_intervals_and_excludes_break_gap(): void
+    {
+        // 11:03 in → 15:05 break → 18:58 return → 23:10 out
+        $in = CarbonImmutable::parse('2026-11-05 11:03:00', 'Europe/Madrid');
+        $breakStart = CarbonImmutable::parse('2026-11-05 15:05:00', 'Europe/Madrid');
+        $breakEnd = CarbonImmutable::parse('2026-11-05 18:58:00', 'Europe/Madrid');
+        $out = CarbonImmutable::parse('2026-11-05 23:10:00', 'Europe/Madrid');
+        $workday = $this->makeWorkday($in, WorkdayStatus::CLOSED, $out);
+
+        $this->addEvent($workday, PunchType::CLOCK_IN, $in);
+        $this->addEvent($workday, PunchType::BREAK_START, $breakStart);
+        $this->addEvent($workday, PunchType::BREAK_END, $breakEnd);
+        $this->addEvent($workday, PunchType::CLOCK_OUT, $out);
+
+        $summary = $this->service->summarize($workday->fresh(['punchEvents']));
+
+        $this->assertCount(2, $summary['work_intervals']);
+        $this->assertSame('11:03', $summary['work_intervals'][0]['start']->timezone('Europe/Madrid')->format('H:i'));
+        $this->assertSame('15:05', $summary['work_intervals'][0]['end']->timezone('Europe/Madrid')->format('H:i'));
+        $this->assertSame('18:58', $summary['work_intervals'][1]['start']->timezone('Europe/Madrid')->format('H:i'));
+        $this->assertSame('23:10', $summary['work_intervals'][1]['end']->timezone('Europe/Madrid')->format('H:i'));
+
+        // Transcurrido 11:03→23:10 = 12h07; pausa 3h53; intervalos trabajados = 8h14
+        $this->assertSame('12:07', $summary['elapsed_hours_label']);
+        $this->assertSame('3:53', $summary['break_hours_label']);
+        $this->assertSame('8:14', $summary['worked_hours_label']);
+        $this->assertNotSame($summary['elapsed_hours_label'], $summary['worked_hours_label']);
+    }
+
+    public function test_multiple_breaks_create_three_work_intervals(): void
+    {
+        $opened = CarbonImmutable::parse('2026-11-05 09:00:00', 'Europe/Madrid');
+        $workday = $this->makeWorkday($opened, WorkdayStatus::CLOSED, $opened->addHours(9));
+
+        $this->addEvent($workday, PunchType::CLOCK_IN, $opened);
+        $this->addEvent($workday, PunchType::BREAK_START, $opened->addHours(2));
+        $this->addEvent($workday, PunchType::BREAK_END, $opened->addHours(2)->addMinutes(20));
+        $this->addEvent($workday, PunchType::BREAK_START, $opened->addHours(5));
+        $this->addEvent($workday, PunchType::BREAK_END, $opened->addHours(5)->addMinutes(30));
+        $this->addEvent($workday, PunchType::CLOCK_OUT, $opened->addHours(9));
+
+        $summary = $this->service->summarize($workday->fresh(['punchEvents']));
+
+        $this->assertCount(3, $summary['work_intervals']);
+        $this->assertCount(2, $summary['breaks']);
+        $this->assertSame('8:10', $summary['worked_hours_label']); // 9h - 50min
+        $this->assertSame('0:50', $summary['break_hours_label']);
+    }
+
+    public function test_overnight_work_interval_crosses_midnight(): void
+    {
+        $in = CarbonImmutable::parse('2026-11-05 22:00:00', 'Europe/Madrid');
+        $out = CarbonImmutable::parse('2026-11-06 06:00:00', 'Europe/Madrid');
+        $workday = $this->makeWorkday($in, WorkdayStatus::CLOSED, $out);
+
+        $this->addEvent($workday, PunchType::CLOCK_IN, $in);
+        $this->addEvent($workday, PunchType::CLOCK_OUT, $out);
+
+        $summary = $this->service->summarize($workday->fresh(['punchEvents']));
+
+        $this->assertCount(1, $summary['work_intervals']);
+        $this->assertSame('22:00', $summary['work_intervals'][0]['start']->timezone('Europe/Madrid')->format('H:i'));
+        $this->assertSame('06:00', $summary['work_intervals'][0]['end']->timezone('Europe/Madrid')->format('H:i'));
+        $this->assertSame('8:00', $summary['worked_hours_label']);
+    }
+
+    public function test_entry_without_exit_marks_open_work_interval(): void
+    {
+        $opened = CarbonImmutable::parse('2026-11-05 10:00:00', 'Europe/Madrid');
+        $workday = $this->makeWorkday($opened, WorkdayStatus::WORKING);
+
+        $this->addEvent($workday, PunchType::CLOCK_IN, $opened);
+
+        $summary = $this->service->summarize($workday->fresh(['punchEvents']));
+
+        $this->assertCount(1, $summary['work_intervals']);
+        $this->assertNull($summary['work_intervals'][0]['end']);
+        $this->assertTrue($summary['work_intervals'][0]['incomplete']);
+        $this->assertTrue($summary['is_incomplete']);
     }
 
     private function makeWorkday(CarbonImmutable $opened, string $status, ?CarbonImmutable $closed = null): WorkforceWorkday

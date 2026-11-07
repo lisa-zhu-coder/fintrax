@@ -6,6 +6,7 @@ use App\Models\Employee;
 use App\Models\WorkforceSchedulePlanVersion;
 use App\Models\WorkforceWorkday;
 use App\Models\WorkforceWorkdayValidation;
+use App\Support\Workforce\WorkforceDateTime;
 use App\Workforce\ValidationMatchStatus;
 use App\Workforce\ValidationStatus;
 use Carbon\CarbonImmutable;
@@ -20,6 +21,7 @@ final class WorkdayValidationAssembler
         private readonly WorkdayShiftMatchingService $matching,
         private readonly EffectiveWorkdayService $effective,
         private readonly WorkdaySummaryService $summaries,
+        private readonly TimeControlRulesService $rules,
     ) {}
 
     /**
@@ -244,6 +246,10 @@ final class WorkdayValidationAssembler
             }
         }
 
+        if ($this->plannedIntervalsOverlap($plannedSnapshot['intervals'] ?? [])) {
+            $incidents[] = 'Turnos planificados solapados (no se tratan como un único intervalo)';
+        }
+
         $status = $validation?->status ?? ValidationStatus::PENDING;
         if (! $validation) {
             if ($incidents !== [] && ! ($workday && $hoursConsolidated && $match['match_status'] === ValidationMatchStatus::MATCHED)) {
@@ -257,6 +263,30 @@ final class WorkdayValidationAssembler
         if ($validation?->confirmed_schedule_shift_ids) {
             $matchStatus = ValidationMatchStatus::CONFIRMED;
         }
+
+        $autoProposal = $this->buildAutoProposal(
+            companyId: $companyId,
+            storeId: $storeId,
+            plannedSnapshot: $plannedSnapshot,
+            punched: $effective ?? $punched,
+            matchStatus: $matchStatus,
+            incidents: $incidents,
+            timezone: $tz,
+            savedIntervals: $validation?->proposal_intervals,
+            savedMeta: $validation?->proposal_rule_meta,
+            savedConfigId: $validation?->time_control_config_id,
+        );
+
+        if (! empty($autoProposal['warnings'])) {
+            foreach ($autoProposal['warnings'] as $warn) {
+                if (! in_array($warn, $incidents, true)) {
+                    $incidents[] = $warn;
+                }
+            }
+        }
+
+        $proposalIntervals = $autoProposal['intervals'];
+        $proposalBreaks = $validation?->proposal_breaks ?? [];
 
         return [
             'key' => $employee->id.'|'.$date,
@@ -277,30 +307,232 @@ final class WorkdayValidationAssembler
                     : []
             ),
             'plan_version_id' => $validation?->plan_version_id ?? $match['plan_version_id'],
+            'time_control_config_id' => $autoProposal['config_id'],
+            'timezone' => $tz,
             'planned' => [
-                'intervals' => $plannedSnapshot['intervals'] ?? [],
+                'intervals' => $this->normalizePlannedIntervals($plannedSnapshot['intervals'] ?? [], $tz),
                 'breaks' => $plannedSnapshot['breaks'] ?? [],
                 'absences' => $plannedSnapshot['absences'] ?? [],
-                'label' => $this->formatIntervalsLabel($plannedSnapshot['intervals'] ?? []),
+                'label' => $this->formatIntervalsLabel($plannedSnapshot['intervals'] ?? [], $tz),
                 'breaks_label' => $this->formatPlannedBreaks($plannedSnapshot['breaks'] ?? []),
             ],
-            'punched' => $this->formatPunchLayer($punched),
-            'effective' => $this->formatPunchLayer($effective),
+            // Columna Fichado = secuencia efectiva (correcciones aprobadas) cuando exista.
+            'punched' => $this->formatPunchLayer($effective ?? $punched, $tz),
+            'effective' => $this->formatPunchLayer($effective, $tz),
+            'punched_raw' => $this->formatPunchLayer($punched, $tz),
             'proposal' => [
-                'intervals' => $validation?->proposal_intervals ?? [],
-                'breaks' => $validation?->proposal_breaks ?? [],
-                'label' => $this->formatProposalLabel($validation?->proposal_intervals ?? []),
-                'breaks_label' => $this->formatProposalBreaks($validation?->proposal_breaks ?? []),
+                'intervals' => $this->normalizeProposalIntervals($proposalIntervals, $tz),
+                'breaks' => $proposalBreaks,
+                'label' => $this->formatProposalLabel($proposalIntervals, $tz),
+                'breaks_label' => $this->formatProposalBreaks($proposalBreaks, $tz),
+                'rule_label' => $autoProposal['rule_label'],
+                'rule_meta' => $autoProposal['meta'],
+                'auto_filled' => $autoProposal['auto_filled'],
+                'requires_manual' => $autoProposal['requires_manual'],
             ],
-            'duration_label' => $effective['worked_hours_label']
-                ?? $punched['worked_hours_label']
-                ?? '—',
+            'duration_label' => $this->safeDurationLabel($effective, $punched),
+            'duration_incoherent' => $this->durationLooksIncoherent($effective, $punched),
             'hours_consolidated' => $hoursConsolidated,
             'incidents' => $incidents,
             'notes' => $validation?->notes,
             'reconciled_at' => optional($validation?->reconciled_at)?->toDateTimeString(),
             'can_bulk' => $this->isBulkEligible($status, $matchStatus, $hoursConsolidated, $incidents, $validation, $punched, $plannedSnapshot),
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $plannedSnapshot
+     * @param  array<string, mixed>|null  $punched
+     * @param  list<string>  $incidents
+     * @param  list<array>|null  $savedIntervals
+     * @param  array<string, mixed>|null  $savedMeta
+     * @return array{
+     *   intervals: list<array>,
+     *   meta: array,
+     *   config_id: ?int,
+     *   rule_label: ?string,
+     *   auto_filled: bool,
+     *   requires_manual: bool,
+     *   warnings: list<string>
+     * }
+     */
+    private function buildAutoProposal(
+        int $companyId,
+        int $storeId,
+        array $plannedSnapshot,
+        ?array $punched,
+        string $matchStatus,
+        array $incidents,
+        string $timezone,
+        ?array $savedIntervals,
+        ?array $savedMeta,
+        ?int $savedConfigId,
+    ): array {
+        if (is_array($savedIntervals) && $savedIntervals !== []) {
+            return [
+                'intervals' => $savedIntervals,
+                'meta' => is_array($savedMeta) ? $savedMeta : [],
+                'config_id' => $savedConfigId,
+                'rule_label' => $this->describeRuleMeta($savedMeta),
+                'auto_filled' => false,
+                'requires_manual' => false,
+                'warnings' => [],
+            ];
+        }
+
+        $hasPendingCorrection = collect($incidents)->contains(
+            fn ($i) => str_contains(mb_strtolower((string) $i), 'corrección pendiente')
+        );
+        if ($matchStatus === ValidationMatchStatus::AMBIGUOUS || $hasPendingCorrection) {
+            return [
+                'intervals' => [],
+                'meta' => ['reason' => $hasPendingCorrection ? 'pending_correction' : 'ambiguous'],
+                'config_id' => null,
+                'rule_label' => $hasPendingCorrection ? 'Corrección pendiente' : 'Revisión manual (ambigüedad)',
+                'auto_filled' => false,
+                'requires_manual' => true,
+                'warnings' => [],
+            ];
+        }
+
+        $plannedIntervals = $plannedSnapshot['intervals'] ?? [];
+        $workIntervals = $punched['work_intervals'] ?? [];
+        $plannedCount = count($plannedIntervals);
+        $workCount = count($workIntervals);
+        $hasOpenWork = collect($workIntervals)->contains(
+            fn ($i) => ($i['end'] ?? null) === null || ! empty($i['incomplete'])
+        );
+
+        // Jornada partida / varios intervalos: no aplicar reglas solo sobre inicio–fin globales.
+        if ($workCount > 1 || $plannedCount > 1 || $hasOpenWork) {
+            if ($hasOpenWork || ($punched['is_incomplete'] ?? false)) {
+                return [
+                    'intervals' => [],
+                    'meta' => ['reason' => 'split_incomplete'],
+                    'config_id' => null,
+                    'rule_label' => 'Revisión manual (intervalos incompletos)',
+                    'auto_filled' => false,
+                    'requires_manual' => true,
+                    'warnings' => ['Hay intervalos fichados incompletos: no se propone validación automática.'],
+                ];
+            }
+
+            if ($workCount >= 1) {
+                $proposed = collect($workIntervals)->map(fn ($i) => [
+                    'start' => WorkforceDateTime::toIsoUtc($i['start'] ?? null),
+                    'end' => WorkforceDateTime::toIsoUtc($i['end'] ?? null),
+                    'source' => TimeControlRulesService::SOURCE_PUNCHED,
+                    'source_start' => TimeControlRulesService::SOURCE_PUNCHED,
+                    'source_end' => TimeControlRulesService::SOURCE_PUNCHED,
+                ])->all();
+
+                $needsManual = $plannedCount !== $workCount;
+
+                return [
+                    'intervals' => $proposed,
+                    'meta' => [
+                        'reason' => 'split_punch_mirror',
+                        'planned_count' => $plannedCount,
+                        'punched_count' => $workCount,
+                    ],
+                    'config_id' => null,
+                    'rule_label' => $needsManual
+                        ? 'Jornada partida: revisar (plan y fichaje no alineados 1:1)'
+                        : 'Jornada partida: propuesta = fichado por intervalo',
+                    'auto_filled' => ! $needsManual,
+                    'requires_manual' => $needsManual,
+                    'warnings' => $needsManual
+                        ? ['Varios intervalos: las reglas automáticas no se aplican al conjunto; revisa cada franja.']
+                        : [],
+                ];
+            }
+
+            return [
+                'intervals' => [],
+                'meta' => ['reason' => 'split_no_punch'],
+                'config_id' => null,
+                'rule_label' => 'Revisión manual (varios turnos planificados)',
+                'auto_filled' => false,
+                'requires_manual' => true,
+                'warnings' => ['Varios turnos planificados sin fichaje completo por intervalo.'],
+            ];
+        }
+
+        $planned = null;
+        if ($plannedIntervals !== []) {
+            $first = $plannedIntervals[0];
+            $last = $plannedIntervals[array_key_last($plannedIntervals)];
+            $planned = [
+                'starts_at' => $first['starts_at'] ?? null,
+                'ends_at' => $last['ends_at'] ?? null,
+            ];
+        }
+
+        $result = $this->rules->proposeForInterval(
+            $companyId,
+            $storeId,
+            $planned,
+            [
+                'clock_in' => $punched['clock_in'] ?? null,
+                'clock_out' => $punched['clock_out'] ?? null,
+            ],
+            $timezone,
+        );
+
+        return [
+            'intervals' => $result['intervals'],
+            'meta' => $result['meta'],
+            'config_id' => $result['meta']['config_id'] ?? null,
+            'rule_label' => $this->describeRuleMeta($result['meta']),
+            'auto_filled' => $result['intervals'] !== [] && ! $result['requires_manual'],
+            'requires_manual' => $result['requires_manual'],
+            'warnings' => $result['warnings'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $meta
+     */
+    private function describeRuleMeta(?array $meta): ?string
+    {
+        if (! $meta) {
+            return null;
+        }
+        $entry = $meta['entry_rule'] ?? null;
+        $exit = $meta['exit_rule'] ?? null;
+        if (! $entry && ! $exit) {
+            return null;
+        }
+        $map = [
+            'early_arrival' => 'Llegada anticipada',
+            'late_arrival' => 'Llegada tardía',
+            'early_departure' => 'Salida anticipada',
+            'late_departure' => 'Salida tardía',
+            'arrival_exact' => 'Entrada exacta',
+            'departure_exact' => 'Salida exacta',
+            'no_plan' => 'Sin plan',
+        ];
+        $src = [
+            TimeControlRulesService::SOURCE_PLANNED => 'planificada',
+            TimeControlRulesService::SOURCE_PUNCHED => 'fichada',
+            TimeControlRulesService::SOURCE_MANUAL => 'manual',
+        ];
+        $parts = [];
+        if ($entry) {
+            $parts[] = ($map[$entry] ?? $entry).': '.($src[$meta['entry_source'] ?? ''] ?? ($meta['entry_source'] ?? ''));
+        }
+        if ($exit) {
+            $parts[] = ($map[$exit] ?? $exit).': '.($src[$meta['exit_source'] ?? ''] ?? ($meta['exit_source'] ?? ''));
+        }
+        $scope = match ($meta['scope'] ?? null) {
+            'store' => 'establecimiento',
+            'company' => 'empresa',
+            'defaults' => 'predeterminado',
+            default => null,
+        };
+        $suffix = $scope ? ' · '.$scope.($meta['version'] ? ' v'.$meta['version'] : '') : '';
+
+        return implode(' · ', $parts).$suffix;
     }
 
     private function deriveLiveStatus(
@@ -334,17 +566,42 @@ final class WorkdayValidationAssembler
         if (! $punched || empty($plannedSnapshot['intervals'])) {
             return false;
         }
+        $planned = $plannedSnapshot['intervals'];
+        $work = $punched['work_intervals'] ?? [];
+        $tz = WorkforceDateTime::DEFAULT_TZ;
+
+        if (count($planned) > 1 || count($work) > 1) {
+            if (count($planned) !== count($work) || $work === []) {
+                return false;
+            }
+            foreach ($planned as $idx => $p) {
+                $w = $work[$idx] ?? null;
+                if (! $w || empty($w['start']) || empty($w['end'])) {
+                    return false;
+                }
+                $pIn = WorkforceDateTime::formatCivil($p['starts_at'] ?? null, 'H:i', $tz);
+                $pOut = WorkforceDateTime::formatCivil($p['ends_at'] ?? null, 'H:i', $tz);
+                $fIn = WorkforceDateTime::formatLocal($w['start'], 'H:i', $tz);
+                $fOut = WorkforceDateTime::formatLocal($w['end'], 'H:i', $tz);
+                if ($pIn !== $fIn || $pOut !== $fOut) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         $clockIn = $punched['clock_in'] ?? null;
         $clockOut = $punched['clock_out'] ?? null;
         if (! $clockIn || ! $clockOut) {
             return false;
         }
-        $first = $plannedSnapshot['intervals'][0];
-        $last = $plannedSnapshot['intervals'][array_key_last($plannedSnapshot['intervals'])];
-        $pIn = CarbonImmutable::parse($first['starts_at'])->format('H:i');
-        $pOut = CarbonImmutable::parse($last['ends_at'])->format('H:i');
-        $fIn = CarbonImmutable::parse($clockIn)->format('H:i');
-        $fOut = CarbonImmutable::parse($clockOut)->format('H:i');
+        $first = $planned[0];
+        $last = $planned[array_key_last($planned)];
+        $pIn = WorkforceDateTime::formatCivil($first['starts_at'], 'H:i', $tz);
+        $pOut = WorkforceDateTime::formatCivil($last['ends_at'], 'H:i', $tz);
+        $fIn = WorkforceDateTime::formatLocal($clockIn, 'H:i', $tz);
+        $fOut = WorkforceDateTime::formatLocal($clockOut, 'H:i', $tz);
 
         return $pIn === $fIn && $pOut === $fOut;
     }
@@ -373,6 +630,10 @@ final class WorkdayValidationAssembler
         if (! $punched || ($punched['is_incomplete'] ?? true)) {
             return false;
         }
+        $workIntervals = $punched['work_intervals'] ?? [];
+        if (collect($workIntervals)->contains(fn ($i) => ($i['end'] ?? null) === null || ! empty($i['incomplete']))) {
+            return false;
+        }
         // Solo sin discrepancias o propuesta que replica el fichado efectivo
         if ($status === ValidationStatus::NO_DISCREPANCY) {
             return true;
@@ -386,63 +647,221 @@ final class WorkdayValidationAssembler
 
     private function proposalMatchesPunched(array $intervals, array $punched): bool
     {
-        if ($intervals === [] || empty($punched['clock_in']) || empty($punched['clock_out'])) {
+        if ($intervals === []) {
+            return false;
+        }
+        $tz = WorkforceDateTime::DEFAULT_TZ;
+        $work = $punched['work_intervals'] ?? [];
+        if (count($intervals) > 1 || count($work) > 1) {
+            if (count($intervals) !== count($work)) {
+                return false;
+            }
+            foreach ($intervals as $idx => $interval) {
+                $w = $work[$idx] ?? null;
+                if (! $w || empty($w['start']) || empty($w['end'])) {
+                    return false;
+                }
+                $pIn = WorkforceDateTime::formatLocal($interval['start'] ?? $interval['starts_at'] ?? null, 'H:i', $tz);
+                $pOut = WorkforceDateTime::formatLocal($interval['end'] ?? $interval['ends_at'] ?? null, 'H:i', $tz);
+                $fIn = WorkforceDateTime::formatLocal($w['start'], 'H:i', $tz);
+                $fOut = WorkforceDateTime::formatLocal($w['end'], 'H:i', $tz);
+                if ($pIn !== $fIn || $pOut !== $fOut) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        if (empty($punched['clock_in']) || empty($punched['clock_out'])) {
             return false;
         }
         $first = $intervals[0];
         $last = $intervals[array_key_last($intervals)];
-        $pIn = CarbonImmutable::parse($first['start'] ?? $first['starts_at'])->format('H:i');
-        $pOut = CarbonImmutable::parse($last['end'] ?? $last['ends_at'])->format('H:i');
-        $fIn = CarbonImmutable::parse($punched['clock_in'])->format('H:i');
-        $fOut = CarbonImmutable::parse($punched['clock_out'])->format('H:i');
+        $pIn = WorkforceDateTime::formatLocal($first['start'] ?? $first['starts_at'] ?? null, 'H:i', $tz);
+        $pOut = WorkforceDateTime::formatLocal($last['end'] ?? $last['ends_at'] ?? null, 'H:i', $tz);
+        $fIn = WorkforceDateTime::formatLocal($punched['clock_in'], 'H:i', $tz);
+        $fOut = WorkforceDateTime::formatLocal($punched['clock_out'], 'H:i', $tz);
 
         return $pIn === $fIn && $pOut === $fOut;
     }
 
-    private function formatPunchLayer(?array $summary): array
+    /**
+     * @param  array<string, mixed>|null  $summary
+     * @return array<string, mixed>
+     */
+    private function formatPunchLayer(?array $summary, string $tz): array
     {
         if (! $summary) {
             return [
                 'clock_in' => null,
                 'clock_out' => null,
+                'clock_in_label' => '—',
+                'clock_out_label' => '—',
+                'intervals' => [],
                 'breaks' => [],
                 'label' => '—',
                 'breaks_label' => '—',
                 'worked_hours_label' => '—',
+                'elapsed_hours_label' => '—',
+                'break_hours_label' => '—',
+                'is_incomplete' => false,
+                'has_open_interval' => false,
             ];
         }
 
         $in = $summary['clock_in'] ?? null;
         $out = $summary['clock_out'] ?? null;
-        $label = ($in && $out)
-            ? CarbonImmutable::parse($in)->format('H:i').'–'.CarbonImmutable::parse($out)->format('H:i')
-            : ($in ? CarbonImmutable::parse($in)->format('H:i').'–…' : '—');
+        $workIntervals = $summary['work_intervals'] ?? [];
+        if ($workIntervals === [] && $in) {
+            $workIntervals = [[
+                'start' => $in,
+                'end' => $out,
+                'incomplete' => $out === null,
+            ]];
+        }
+
+        $normalizedIntervals = collect($workIntervals)->values()->map(function ($i, $idx) use ($tz) {
+            $start = $i['start'] ?? null;
+            $end = $i['end'] ?? null;
+            $incomplete = (bool) ($i['incomplete'] ?? ($end === null));
+            $crossesMidnight = false;
+            if ($start && $end) {
+                $crossesMidnight = WorkforceDateTime::formatLocal($start, 'Y-m-d', $tz)
+                    !== WorkforceDateTime::formatLocal($end, 'Y-m-d', $tz);
+            }
+
+            return [
+                'index' => $idx,
+                'starts_at' => WorkforceDateTime::toIsoUtc($start),
+                'ends_at' => $end ? WorkforceDateTime::toIsoUtc($end) : null,
+                'start_label' => $start ? WorkforceDateTime::formatLocal($start, 'H:i', $tz) : '—',
+                'end_label' => $end ? WorkforceDateTime::formatLocal($end, 'H:i', $tz) : '…',
+                'incomplete' => $incomplete,
+                'crosses_midnight' => $crossesMidnight,
+            ];
+        })->all();
+
+        $breakSeconds = (int) ($summary['break_seconds'] ?? 0);
+        $breaksLabel = $summary['breaks_label'] ?? '—';
+        if ($breakSeconds > 0 && count($summary['breaks'] ?? []) === 1) {
+            // Mantener label de franja; el total en horas se expone aparte.
+        }
 
         return [
-            'clock_in' => $in ? CarbonImmutable::parse($in)->format('Y-m-d H:i:s') : null,
-            'clock_out' => $out ? CarbonImmutable::parse($out)->format('Y-m-d H:i:s') : null,
+            'clock_in' => WorkforceDateTime::toIsoUtc($in),
+            'clock_out' => WorkforceDateTime::toIsoUtc($out),
+            'clock_in_label' => WorkforceDateTime::formatLocal($in, 'H:i', $tz),
+            'clock_out_label' => $out ? WorkforceDateTime::formatLocal($out, 'H:i', $tz) : '…',
+            'intervals' => $normalizedIntervals,
             'breaks' => collect($summary['breaks'] ?? [])->map(fn ($b) => [
-                'start' => isset($b['start']) ? CarbonImmutable::parse($b['start'])->format('Y-m-d H:i:s') : null,
-                'end' => isset($b['end']) ? CarbonImmutable::parse($b['end'])->format('Y-m-d H:i:s') : null,
+                'start' => isset($b['start']) ? WorkforceDateTime::toIsoUtc($b['start']) : null,
+                'end' => isset($b['end']) ? WorkforceDateTime::toIsoUtc($b['end']) : null,
+                'start_label' => isset($b['start']) ? WorkforceDateTime::formatLocal($b['start'], 'H:i', $tz) : null,
+                'end_label' => isset($b['end']) ? WorkforceDateTime::formatLocal($b['end'], 'H:i', $tz) : null,
             ])->all(),
-            'label' => $label,
-            'breaks_label' => $summary['breaks_label'] ?? '—',
+            'label' => collect($normalizedIntervals)
+                ->map(fn ($i) => ($i['start_label'] ?? '—').'–'.($i['end_label'] ?? '…'))
+                ->implode(' · ') ?: WorkforceDateTime::formatLocalInterval($in, $out, $tz),
+            'breaks_label' => $breaksLabel,
             'worked_hours_label' => $summary['worked_hours_label'] ?? '—',
+            'elapsed_hours_label' => $summary['elapsed_hours_label'] ?? '—',
+            'break_hours_label' => $summary['break_hours_label']
+                ?? ($breakSeconds > 0 ? sprintf('%d:%02d', intdiv($breakSeconds, 3600), intdiv($breakSeconds % 3600, 60)) : '—'),
+            'is_incomplete' => (bool) ($summary['is_incomplete'] ?? false),
+            'has_open_interval' => collect($normalizedIntervals)->contains(fn ($i) => ! empty($i['incomplete'])),
         ];
     }
 
-    private function formatIntervalsLabel(array $intervals): string
+    /**
+     * Detecta solapes entre intervalos planificados (turnos duplicados / solapados).
+     * No fusiona intervalos: solo marca incidencia para revisión manual.
+     *
+     * @param  list<array<string, mixed>>  $intervals
+     */
+    private function plannedIntervalsOverlap(array $intervals): bool
+    {
+        if (count($intervals) < 2) {
+            return false;
+        }
+
+        $normalized = [];
+        foreach ($intervals as $interval) {
+            $start = WorkforceDateTime::civil($interval['starts_at'] ?? null);
+            $end = WorkforceDateTime::civil($interval['ends_at'] ?? null);
+            if (! $start || ! $end) {
+                continue;
+            }
+            if ($end->lessThanOrEqualTo($start)) {
+                $end = $end->addDay();
+            }
+            $normalized[] = [$start, $end];
+        }
+
+        usort($normalized, fn ($a, $b) => $a[0]->getTimestamp() <=> $b[0]->getTimestamp());
+
+        for ($i = 1, $n = count($normalized); $i < $n; $i++) {
+            // Solape real (no solo contiguo): inicio del siguiente < fin del anterior.
+            if ($normalized[$i][0]->lessThan($normalized[$i - 1][1])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $intervals
+     * @return list<array<string, mixed>>
+     */
+    private function normalizePlannedIntervals(array $intervals, string $tz): array
+    {
+        return collect($intervals)->map(function ($i) use ($tz) {
+            $start = WorkforceDateTime::civil($i['starts_at'] ?? null, $tz);
+            $end = WorkforceDateTime::civil($i['ends_at'] ?? null, $tz);
+
+            return array_merge($i, [
+                'starts_at' => $start?->format('Y-m-d\TH:i:sP'),
+                'ends_at' => $end?->format('Y-m-d\TH:i:sP'),
+                'start_label' => $start?->format('H:i'),
+                'end_label' => $end?->format('H:i'),
+                'crosses_midnight' => $start && $end && $start->toDateString() !== $end->toDateString(),
+                'label' => WorkforceDateTime::formatCivilInterval($start, $end, $tz),
+            ]);
+        })->all();
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $intervals
+     * @return list<array<string, mixed>>
+     */
+    private function normalizeProposalIntervals(array $intervals, string $tz): array
+    {
+        return collect($intervals)->map(function ($i) use ($tz) {
+            $startRaw = $i['start'] ?? $i['starts_at'] ?? null;
+            $endRaw = $i['end'] ?? $i['ends_at'] ?? null;
+            // Propuestas pueden venir de fichaje (UTC) o planificado (civil); instant() cubre ISO con offset.
+            $start = WorkforceDateTime::instant($startRaw) ?? WorkforceDateTime::civil($startRaw, $tz)?->utc();
+            $end = WorkforceDateTime::instant($endRaw) ?? WorkforceDateTime::civil($endRaw, $tz)?->utc();
+
+            return [
+                'start' => $start ? WorkforceDateTime::toIsoUtc($start) : null,
+                'end' => $end ? WorkforceDateTime::toIsoUtc($end) : null,
+                'source' => $i['source'] ?? 'manual',
+                'start_label' => $start ? WorkforceDateTime::formatLocal($start, 'H:i', $tz) : null,
+                'end_label' => $end ? WorkforceDateTime::formatLocal($end, 'H:i', $tz) : null,
+            ];
+        })->all();
+    }
+
+    private function formatIntervalsLabel(array $intervals, string $tz): string
     {
         if ($intervals === []) {
             return '—';
         }
 
-        return collect($intervals)->map(function ($i) {
-            $a = CarbonImmutable::parse($i['starts_at'])->format('H:i');
-            $b = CarbonImmutable::parse($i['ends_at'])->format('H:i');
-
-            return $a.'–'.$b;
-        })->implode(' · ');
+        return collect($intervals)
+            ->map(fn ($i) => WorkforceDateTime::formatCivilInterval($i['starts_at'] ?? null, $i['ends_at'] ?? null, $tz))
+            ->implode(' · ');
     }
 
     private function formatPlannedBreaks(array $breaks): string
@@ -455,13 +874,13 @@ final class WorkdayValidationAssembler
         return $mins > 0 ? $mins.' min' : '—';
     }
 
-    private function formatProposalLabel(array $intervals): string
+    private function formatProposalLabel(array $intervals, string $tz): string
     {
         if ($intervals === []) {
             return '—';
         }
 
-        return collect($intervals)->map(function ($i) {
+        return collect($intervals)->map(function ($i) use ($tz) {
             $start = $i['start'] ?? $i['starts_at'] ?? null;
             $end = $i['end'] ?? $i['ends_at'] ?? null;
             if (! $start || ! $end) {
@@ -469,29 +888,73 @@ final class WorkdayValidationAssembler
             }
             $src = $i['source'] ?? 'manual';
 
-            return CarbonImmutable::parse($start)->format('H:i').'–'.CarbonImmutable::parse($end)->format('H:i').' ('.$src.')';
+            return WorkforceDateTime::formatLocalInterval($start, $end, $tz).' ('.$src.')';
         })->filter()->implode(' · ') ?: '—';
     }
 
-    private function formatProposalBreaks(array $breaks): string
+    private function formatProposalBreaks(array $breaks, string $tz): string
     {
         if ($breaks === []) {
             return '—';
         }
 
-        return collect($breaks)->map(function ($b) {
+        $parts = collect($breaks)->map(function ($b) use ($tz) {
+            $mins = (int) ($b['minutes'] ?? $b['planned_break_minutes'] ?? 0);
+            if ($mins > 0 && empty($b['start'])) {
+                return $mins.' min';
+            }
             $start = $b['start'] ?? null;
             $end = $b['end'] ?? null;
             if (! $start) {
-                return null;
+                return $mins > 0 ? $mins.' min' : null;
             }
             $src = $b['source'] ?? 'manual';
-            $label = CarbonImmutable::parse($start)->format('H:i');
-            if ($end) {
-                $label .= '–'.CarbonImmutable::parse($end)->format('H:i');
-            }
 
-            return $label.' ('.$src.')';
-        })->filter()->implode(' · ') ?: '—';
+            return WorkforceDateTime::formatLocalInterval($start, $end, $tz).' ('.$src.')';
+        })->filter();
+
+        return $parts->isEmpty() ? '—' : $parts->implode(' · ');
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $effective
+     * @param  array<string, mixed>|null  $punched
+     */
+    private function safeDurationLabel(?array $effective, ?array $punched): string
+    {
+        $label = $effective['worked_hours_label'] ?? $punched['worked_hours_label'] ?? '—';
+        if ($this->durationLooksIncoherent($effective, $punched)) {
+            return $label.' · revisar';
+        }
+
+        return $label;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $effective
+     * @param  array<string, mixed>|null  $punched
+     */
+    private function durationLooksIncoherent(?array $effective, ?array $punched): bool
+    {
+        $summary = $effective ?? $punched;
+        if (! $summary) {
+            return false;
+        }
+        $in = $summary['clock_in'] ?? null;
+        $out = $summary['clock_out'] ?? null;
+        if (! $in || ! $out) {
+            return (bool) ($summary['is_incomplete'] ?? false);
+        }
+        $start = WorkforceDateTime::instant($in);
+        $end = WorkforceDateTime::instant($out);
+        if (! $start || ! $end) {
+            return true;
+        }
+        if ($end->lessThanOrEqualTo($start)) {
+            return true;
+        }
+        // Duración < 2 min con entrada y salida presentes suele indicar prueba o error de fichaje.
+        return ($end->getTimestamp() - $start->getTimestamp()) < 120
+            && ($summary['is_provisional'] ?? false);
     }
 }

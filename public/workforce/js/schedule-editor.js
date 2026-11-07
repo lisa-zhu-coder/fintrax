@@ -154,6 +154,17 @@
       ? ('Color de «' + (opt.textContent || '').trim() + '» en el calendario')
       : 'Sin puesto: color neutro en el calendario';
     preview.setAttribute('aria-label', preview.title);
+
+    // Sugerir descanso del puesto solo al crear un turno nuevo (no al editar publicados/borradores existentes).
+    const shiftId = document.getElementById('shift_id')?.value;
+    const breakInput = document.getElementById('shift_break');
+    if (!shiftId && breakInput && opt) {
+      const suggested = Number(opt.dataset?.defaultBreak || 0);
+      if (!Number.isNaN(suggested)) {
+        breakInput.value = String(Math.max(0, suggested));
+        updateDuration();
+      }
+    }
   }
 
   function syncRepeatSelectAll(selector, buttonId) {

@@ -16,6 +16,7 @@ class WorkforceScheduleRole extends Model
         'company_id',
         'name',
         'color',
+        'default_break_minutes',
         'is_active',
         'sort_order',
     ];
@@ -23,6 +24,7 @@ class WorkforceScheduleRole extends Model
     protected $casts = [
         'is_active' => 'boolean',
         'sort_order' => 'integer',
+        'default_break_minutes' => 'integer',
     ];
 
     public function stores(): BelongsToMany

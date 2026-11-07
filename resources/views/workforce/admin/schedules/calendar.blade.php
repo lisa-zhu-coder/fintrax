@@ -287,7 +287,7 @@
                         <select name="schedule_role_id" id="shift_role_id" class="{{ $drawerField }}">
                             <option value="">— Neutro —</option>
                             @foreach($roles as $role)
-                                <option value="{{ $role->id }}" data-color="{{ $role->color }}">{{ $role->name }}</option>
+                                <option value="{{ $role->id }}" data-color="{{ $role->color }}" data-default-break="{{ (int) $role->default_break_minutes }}">{{ $role->name }}</option>
                             @endforeach
                         </select>
                     </label>

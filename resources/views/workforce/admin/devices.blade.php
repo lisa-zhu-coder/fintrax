@@ -1,17 +1,13 @@
 @extends('layouts.app')
 
-@section('title', 'Control horario · Tablets')
+@section('title', 'Ajustes · Tablets')
 
 @section('content')
 <div class="space-y-6">
     <header class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
+        @include('partials.settings-section-tabs', ['group' => 'hr'])
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-                <nav class="mb-1 text-xs text-slate-500 dark:text-slate-400">
-                    <a href="{{ route('workforce.time-control') }}" class="hover:text-brand-600">Control horario</a>
-                    <span class="mx-1">/</span>
-                    <span class="text-slate-700 dark:text-slate-300">Tablets</span>
-                </nav>
                 <h1 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Tablets de fichaje</h1>
                 <p class="text-sm text-slate-500 dark:text-slate-400">Activa un iPad por establecimiento. El código solo se muestra una vez.</p>
             </div>

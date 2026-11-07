@@ -343,6 +343,12 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/workforce/schedule-templates', [\App\Http\Controllers\Workforce\ScheduleTemplateController::class, 'store'])->name('workforce.schedule-templates.store');
     Route::delete('/workforce/schedule-templates/{template}', [\App\Http\Controllers\Workforce\ScheduleTemplateController::class, 'destroy'])->name('workforce.schedule-templates.destroy');
 
+    // Ajustes RR.HH. · Control horario (reglas de propuesta Validado)
+    Route::get('/settings/workforce/time-control', [\App\Http\Controllers\Settings\WorkforceTimeControlSettingsController::class, 'index'])->name('settings.workforce.time-control');
+    Route::post('/settings/workforce/time-control', [\App\Http\Controllers\Settings\WorkforceTimeControlSettingsController::class, 'update'])->name('settings.workforce.time-control.update');
+    Route::get('/settings/workforce/absence-types', [\App\Http\Controllers\Settings\WorkforceAbsenceTypesSettingsController::class, 'index'])->name('settings.workforce.absence-types');
+    Route::put('/settings/workforce/absence-types/{type}', [\App\Http\Controllers\Settings\WorkforceAbsenceTypesSettingsController::class, 'update'])->name('settings.workforce.absence-types.update');
+
     // Ajustes - Horas extras (tipos + precios por empleada)
     Route::get('/settings/overtime', [OvertimeSettingController::class, 'index'])->name('overtime-settings.index');
     Route::put('/settings/overtime', [OvertimeSettingController::class, 'update'])->name('overtime-settings.update');

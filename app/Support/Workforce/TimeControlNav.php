@@ -6,8 +6,8 @@ use App\Models\User;
 use Illuminate\Http\Request;
 
 /**
- * Navegación unificada de Control horario (validación / registros / incidencias / tablets).
- * No concede permisos: solo expone las pestañas que el usuario ya puede ver.
+ * Navegación unificada de Control horario (validación / registros / incidencias).
+ * Tablets viven en Ajustes RR. HH. Las rutas legacy de devices se conservan.
  */
 final class TimeControlNav
 {
@@ -17,10 +17,11 @@ final class TimeControlNav
 
     public const TAB_INCIDENTS = 'incidents';
 
+    /** @deprecated Tablets movidas a Ajustes RR. HH. */
     public const TAB_DEVICES = 'devices';
 
     /**
-     * @return list<array{key: string, label: string, route: string, permission: string}>
+     * @return array<string, array{key: string, label: string, route: string, permission: string}>
      */
     public static function definitions(): array
     {
@@ -45,13 +46,6 @@ final class TimeControlNav
                 'menu_label' => 'Incidencias y correcciones',
                 'route' => 'workforce.corrections.index',
                 'permission' => 'hr.workforce_punches.view',
-            ],
-            self::TAB_DEVICES => [
-                'key' => self::TAB_DEVICES,
-                'label' => 'Tablets',
-                'menu_label' => 'Tablets',
-                'route' => 'workforce.admin.devices',
-                'permission' => 'hr.workforce_devices.manage',
             ],
         ];
     }
@@ -87,7 +81,6 @@ final class TimeControlNav
         return $user->hasAnyPermission([
             'hr.workforce_validations.view',
             'hr.workforce_punches.view',
-            'hr.workforce_devices.manage',
         ]);
     }
 
@@ -95,10 +88,6 @@ final class TimeControlNav
     {
         $tabs = self::mainTabsFor($user);
         if ($tabs === []) {
-            if ($user && $user->hasPermission('hr.workforce_devices.manage')) {
-                return self::TAB_DEVICES;
-            }
-
             return null;
         }
 
@@ -121,9 +110,6 @@ final class TimeControlNav
         }
         if ($request->routeIs('workforce.corrections.*')) {
             return self::TAB_INCIDENTS;
-        }
-        if ($request->routeIs('workforce.admin.devices*') || $request->routeIs('workforce.devices.*')) {
-            return self::TAB_DEVICES;
         }
         if ($request->routeIs('workforce.time-control*')) {
             return self::defaultTabKey($request->user());

@@ -22,12 +22,14 @@ class WorkforceWorkdayValidation extends Model
         'work_date',
         'workday_id',
         'plan_version_id',
+        'time_control_config_id',
         'status',
         'match_status',
         'matched_schedule_shift_ids',
         'confirmed_schedule_shift_ids',
         'proposal_intervals',
         'proposal_breaks',
+        'proposal_rule_meta',
         'planned_snapshot',
         'duration_seconds',
         'incident_flags',
@@ -48,6 +50,7 @@ class WorkforceWorkdayValidation extends Model
         'confirmed_schedule_shift_ids' => 'array',
         'proposal_intervals' => 'array',
         'proposal_breaks' => 'array',
+        'proposal_rule_meta' => 'array',
         'planned_snapshot' => 'array',
         'incident_flags' => 'array',
         'proposed_at' => 'datetime',
@@ -90,6 +93,11 @@ class WorkforceWorkdayValidation extends Model
     public function planVersion(): BelongsTo
     {
         return $this->belongsTo(WorkforceSchedulePlanVersion::class, 'plan_version_id');
+    }
+
+    public function timeControlConfig(): BelongsTo
+    {
+        return $this->belongsTo(WorkforceTimeControlConfig::class, 'time_control_config_id');
     }
 
     public function events(): HasMany

@@ -8,6 +8,7 @@ use App\Models\WorkforcePunchCorrection;
 use App\Models\WorkforceWorkday;
 use App\Models\WorkforceWorkdayValidation;
 use App\Models\WorkforceWorkdayValidationEvent;
+use App\Support\Workforce\WorkforceDateTime;
 use App\Workforce\CorrectionAction;
 use App\Workforce\CorrectionStatus;
 use App\Workforce\PunchType;
@@ -107,6 +108,25 @@ final class WorkdayValidationService
             $row->planned_snapshot = $match['planned_snapshot'];
             $row->proposal_intervals = $input['proposal_intervals'] ?? $row->proposal_intervals;
             $row->proposal_breaks = $input['proposal_breaks'] ?? $row->proposal_breaks;
+            if (array_key_exists('proposal_rule_meta', $input)) {
+                $row->proposal_rule_meta = $input['proposal_rule_meta'];
+            }
+            if (array_key_exists('time_control_config_id', $input)) {
+                $row->time_control_config_id = $input['time_control_config_id'];
+            } elseif (! $row->time_control_config_id) {
+                $resolved = app(TimeControlRulesService::class)->resolvedRules(
+                    (int) $input['company_id'],
+                    (int) $input['store_id']
+                );
+                $row->time_control_config_id = $resolved['config_id'];
+                if (! $row->proposal_rule_meta) {
+                    $row->proposal_rule_meta = [
+                        'scope' => $resolved['scope'],
+                        'version' => $resolved['version'],
+                        'frozen_at' => now()->toIso8601String(),
+                    ];
+                }
+            }
             $row->notes = $input['notes'] ?? $row->notes;
             $row->proposed_by = $actor->id;
             $row->proposed_at = now();
@@ -506,14 +526,19 @@ final class WorkdayValidationService
         if (! $in || ! $out || $proposalIntervals === []) {
             return false;
         }
+        $tz = WorkforceDateTime::DEFAULT_TZ;
         $first = $proposalIntervals[0];
         $last = $proposalIntervals[array_key_last($proposalIntervals)];
-        $pIn = CarbonImmutable::parse($first['start'] ?? $first['starts_at'] ?? '')->format('Y-m-d H:i');
-        $pOut = CarbonImmutable::parse($last['end'] ?? $last['ends_at'] ?? '')->format('Y-m-d H:i');
-        $eIn = CarbonImmutable::parse($in)->format('Y-m-d H:i');
-        $eOut = CarbonImmutable::parse($out)->format('Y-m-d H:i');
+        $pIn = WorkforceDateTime::proposalToUtc($first['start'] ?? $first['starts_at'] ?? null, $tz);
+        $pOut = WorkforceDateTime::proposalToUtc($last['end'] ?? $last['ends_at'] ?? null, $tz);
+        $eIn = WorkforceDateTime::instant($in);
+        $eOut = WorkforceDateTime::instant($out);
+        if (! $pIn || ! $pOut || ! $eIn || ! $eOut) {
+            return false;
+        }
 
-        return $pIn === $eIn && $pOut === $eOut;
+        return $pIn->format('Y-m-d H:i') === $eIn->format('Y-m-d H:i')
+            && $pOut->format('Y-m-d H:i') === $eOut->format('Y-m-d H:i');
     }
 
     /**
@@ -530,60 +555,67 @@ final class WorkdayValidationService
         $events = collect($resolved['effective_events'] ?? [])->where('voided', false)->values();
         $diffs = [];
 
+        $tz = WorkforceDateTime::DEFAULT_TZ;
         if ($intervals !== []) {
             $first = $intervals[0];
             $last = $intervals[array_key_last($intervals)];
-            $wantIn = CarbonImmutable::parse($first['start'] ?? $first['starts_at']);
-            $wantOut = CarbonImmutable::parse($last['end'] ?? $last['ends_at']);
+            $wantIn = WorkforceDateTime::proposalToUtc($first['start'] ?? $first['starts_at'] ?? null, $tz);
+            $wantOut = WorkforceDateTime::proposalToUtc($last['end'] ?? $last['ends_at'] ?? null, $tz);
             $haveIn = $summary['clock_in'] ?? null;
             $haveOut = $summary['clock_out'] ?? null;
 
             $inEvent = $events->first(fn ($e) => ($e['type'] ?? null) === PunchType::CLOCK_IN);
             $outEvent = $events->last(fn ($e) => ($e['type'] ?? null) === PunchType::CLOCK_OUT);
 
-            if (! $haveIn) {
-                $diffs[] = [
-                    'action' => CorrectionAction::INSERT,
-                    'corrected_type' => PunchType::CLOCK_IN,
-                    'corrected_at' => $wantIn->toDateTimeString(),
-                ];
-            } elseif (CarbonImmutable::parse($haveIn)->format('Y-m-d H:i') !== $wantIn->format('Y-m-d H:i')) {
-                if (! empty($inEvent['punch_event_id']) && empty($inEvent['is_virtual'])) {
-                    $diffs[] = [
-                        'action' => CorrectionAction::AMEND,
-                        'punch_event_id' => $inEvent['punch_event_id'],
-                        'corrected_type' => PunchType::CLOCK_IN,
-                        'corrected_at' => $wantIn->toDateTimeString(),
-                    ];
-                } else {
+            if ($wantIn) {
+                $wantInLocal = $wantIn->timezone($tz)->format('Y-m-d H:i:s');
+                if (! $haveIn) {
                     $diffs[] = [
                         'action' => CorrectionAction::INSERT,
                         'corrected_type' => PunchType::CLOCK_IN,
-                        'corrected_at' => $wantIn->toDateTimeString(),
+                        'corrected_at' => $wantInLocal,
                     ];
+                } elseif (WorkforceDateTime::formatLocal($haveIn, 'Y-m-d H:i', $tz) !== $wantIn->timezone($tz)->format('Y-m-d H:i')) {
+                    if (! empty($inEvent['punch_event_id']) && empty($inEvent['is_virtual'])) {
+                        $diffs[] = [
+                            'action' => CorrectionAction::AMEND,
+                            'punch_event_id' => $inEvent['punch_event_id'],
+                            'corrected_type' => PunchType::CLOCK_IN,
+                            'corrected_at' => $wantInLocal,
+                        ];
+                    } else {
+                        $diffs[] = [
+                            'action' => CorrectionAction::INSERT,
+                            'corrected_type' => PunchType::CLOCK_IN,
+                            'corrected_at' => $wantInLocal,
+                        ];
+                    }
                 }
             }
 
-            if (! $haveOut) {
-                $diffs[] = [
-                    'action' => CorrectionAction::INSERT,
-                    'corrected_type' => PunchType::CLOCK_OUT,
-                    'corrected_at' => $wantOut->toDateTimeString(),
-                ];
-            } elseif (CarbonImmutable::parse($haveOut)->format('Y-m-d H:i') !== $wantOut->format('Y-m-d H:i')) {
-                if (! empty($outEvent['punch_event_id']) && empty($outEvent['is_virtual'])) {
-                    $diffs[] = [
-                        'action' => CorrectionAction::AMEND,
-                        'punch_event_id' => $outEvent['punch_event_id'],
-                        'corrected_type' => PunchType::CLOCK_OUT,
-                        'corrected_at' => $wantOut->toDateTimeString(),
-                    ];
-                } else {
+            if ($wantOut) {
+                $wantOutLocal = $wantOut->timezone($tz)->format('Y-m-d H:i:s');
+                if (! $haveOut) {
                     $diffs[] = [
                         'action' => CorrectionAction::INSERT,
                         'corrected_type' => PunchType::CLOCK_OUT,
-                        'corrected_at' => $wantOut->toDateTimeString(),
+                        'corrected_at' => $wantOutLocal,
                     ];
+                } elseif (WorkforceDateTime::formatLocal($haveOut, 'Y-m-d H:i', $tz) !== $wantOut->timezone($tz)->format('Y-m-d H:i')) {
+                    if (! empty($outEvent['punch_event_id']) && empty($outEvent['is_virtual'])) {
+                        $diffs[] = [
+                            'action' => CorrectionAction::AMEND,
+                            'punch_event_id' => $outEvent['punch_event_id'],
+                            'corrected_type' => PunchType::CLOCK_OUT,
+                            'corrected_at' => $wantOutLocal,
+                        ];
+                    } else {
+                        $diffs[] = [
+                            'action' => CorrectionAction::INSERT,
+                            'corrected_type' => PunchType::CLOCK_OUT,
+                            'corrected_at' => $wantOutLocal,
+                        ];
+                    }
                 }
             }
         }
@@ -595,15 +627,20 @@ final class WorkdayValidationService
                 if (empty($break['start']) || empty($break['end'])) {
                     continue;
                 }
+                $bStart = WorkforceDateTime::proposalToUtc($break['start'], $tz);
+                $bEnd = WorkforceDateTime::proposalToUtc($break['end'], $tz);
+                if (! $bStart || ! $bEnd) {
+                    continue;
+                }
                 $diffs[] = [
                     'action' => CorrectionAction::INSERT,
                     'corrected_type' => PunchType::BREAK_START,
-                    'corrected_at' => CarbonImmutable::parse($break['start'])->toDateTimeString(),
+                    'corrected_at' => $bStart->timezone($tz)->format('Y-m-d H:i:s'),
                 ];
                 $diffs[] = [
                     'action' => CorrectionAction::INSERT,
                     'corrected_type' => PunchType::BREAK_END,
-                    'corrected_at' => CarbonImmutable::parse($break['end'])->toDateTimeString(),
+                    'corrected_at' => $bEnd->timezone($tz)->format('Y-m-d H:i:s'),
                 ];
             }
         }

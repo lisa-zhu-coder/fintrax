@@ -719,43 +719,10 @@
                             <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
                             <span class="sidebar-submenu-text">Horarios y turnos</span></a>
                         @endif
-                        @if(auth()->user()->hasAnyPermission(['hr.workforce_validations.view', 'hr.workforce_punches.view', 'hr.workforce_devices.manage']))
-                        <div>
-                            <button type="button" id="timeControlMenuToggle" title="Control horario" class="w-full flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50 transition-colors">
-                                <div class="flex items-center gap-3 min-w-0">
-                                    <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                                    <span class="sidebar-submenu-text">Control horario</span>
-                                </div>
-                                <svg id="timeControlMenuIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="transition-transform duration-200 text-slate-400 shrink-0">
-                                    <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                                </svg>
-                            </button>
-                            <div id="timeControlMenuItems" class="sidebar-submenu sidebar-submenu-group hidden mt-1 space-y-1">
-                                @if(auth()->user()->hasPermission('hr.workforce_validations.view'))
-                                <a href="{{ route('workforce.validations.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.validations.*') || (request()->routeIs('workforce.time-control') && request('tab', 'validation') === 'validation') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
-                                    <svg class="w-[16px] h-[16px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                                    <span class="sidebar-submenu-text">Validación de jornadas</span></a>
-                                @endif
-                                @if(auth()->user()->hasPermission('hr.workforce_punches.view'))
-                                <a href="{{ route('workforce.workdays.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.workdays.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
-                                    <svg class="w-[16px] h-[16px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
-                                    <span class="sidebar-submenu-text">Registro de fichajes</span></a>
-                                <a href="{{ route('workforce.corrections.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.corrections.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
-                                    <svg class="w-[16px] h-[16px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                                    <span class="sidebar-submenu-text">Incidencias y correcciones</span></a>
-                                @endif
-                                @if(auth()->user()->hasPermission('hr.workforce_devices.manage'))
-                                <a href="{{ route('workforce.admin.devices') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.admin.devices*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
-                                    <svg class="w-[16px] h-[16px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 22v-4h6v4M8 7h8M8 11h8"/></svg>
-                                    <span class="sidebar-submenu-text">Tablets</span></a>
-                                @endif
-                            </div>
-                        </div>
-                        @endif
-                        @if(auth()->user()->hasPermission('hr.workforce_schedules.edit'))
-                        <a href="{{ route('workforce.schedule-roles.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.schedule-roles.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
-                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-                            <span class="sidebar-submenu-text">Configurar puestos</span></a>
+                        @if(auth()->user()->hasAnyPermission(['hr.workforce_validations.view', 'hr.workforce_punches.view']))
+                        <a href="{{ route('workforce.time-control') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.validations.*') || request()->routeIs('workforce.workdays.*') || request()->routeIs('workforce.corrections.*') || request()->routeIs('workforce.time-control*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
+                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                            <span class="sidebar-submenu-text">Control horario</span></a>
                         @endif
                     </div>
                 </div>
@@ -1173,34 +1140,6 @@
                 });
             }
 
-            // Toggle Control horario (dentro de RR.HH.)
-            const timeControlToggle = document.getElementById('timeControlMenuToggle');
-            const timeControlMenu = document.getElementById('timeControlMenuItems');
-            const timeControlIcon = document.getElementById('timeControlMenuIcon');
-            if (timeControlToggle && timeControlMenu) {
-                const path = window.location.pathname;
-                const isTimeControlPage =
-                    path.includes('/workforce/validations')
-                    || path.includes('/workforce/workdays')
-                    || path.includes('/workforce/corrections')
-                    || path.includes('/workforce/devices')
-                    || path.includes('/workforce/time-control');
-                if (isTimeControlPage) {
-                    timeControlMenu.classList.remove('hidden');
-                    if (timeControlIcon) timeControlIcon.style.transform = 'rotate(180deg)';
-                }
-                timeControlToggle.addEventListener('click', function() {
-                    const isHidden = timeControlMenu.classList.contains('hidden');
-                    if (isHidden) {
-                        timeControlMenu.classList.remove('hidden');
-                        if (timeControlIcon) timeControlIcon.style.transform = 'rotate(180deg)';
-                    } else {
-                        timeControlMenu.classList.add('hidden');
-                        if (timeControlIcon) timeControlIcon.style.transform = 'rotate(0deg)';
-                    }
-                });
-            }
-            
             // Toggle del menú de ajustes
             const settingsToggle = document.getElementById('settingsMenuToggle');
             const settingsMenu = document.getElementById('settingsMenuItems');

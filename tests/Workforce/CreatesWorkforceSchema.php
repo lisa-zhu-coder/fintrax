@@ -163,6 +163,7 @@ trait CreatesWorkforceSchema
             $table->foreignId('company_id')->constrained('companies');
             $table->string('name');
             $table->string('color', 7)->default('#64748B');
+            $table->unsignedInteger('default_break_minutes')->default(0);
             $table->boolean('is_active')->default(true);
             $table->unsignedInteger('sort_order')->default(0);
             $table->timestamps();
@@ -416,12 +417,14 @@ trait CreatesWorkforceSchema
             $table->date('work_date');
             $table->unsignedBigInteger('workday_id')->nullable();
             $table->unsignedBigInteger('plan_version_id')->nullable();
+            $table->unsignedBigInteger('time_control_config_id')->nullable();
             $table->string('status', 32)->default('pending');
             $table->string('match_status', 32)->default('unmatched');
             $table->json('matched_schedule_shift_ids')->nullable();
             $table->json('confirmed_schedule_shift_ids')->nullable();
             $table->json('proposal_intervals')->nullable();
             $table->json('proposal_breaks')->nullable();
+            $table->json('proposal_rule_meta')->nullable();
             $table->json('planned_snapshot')->nullable();
             $table->unsignedInteger('duration_seconds')->nullable();
             $table->json('incident_flags')->nullable();
@@ -446,6 +449,22 @@ trait CreatesWorkforceSchema
             $table->json('before')->nullable();
             $table->json('after')->nullable();
             $table->timestamps();
+        });
+
+        Schema::create('workforce_time_control_configs', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('store_id')->nullable()->constrained('stores')->nullOnDelete();
+            $table->unsignedInteger('version')->default(1);
+            $table->timestamp('effective_from');
+            $table->timestamp('effective_to')->nullable();
+            $table->boolean('is_active')->default(true);
+            $table->json('rules');
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->text('change_notes')->nullable();
+            $table->timestamps();
+            $table->unique(['company_id', 'store_id', 'version'], 'wf_tc_config_version_unique');
         });
     }
 }

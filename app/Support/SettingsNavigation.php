@@ -80,6 +80,30 @@ class SettingsNavigation
             ],
             'hr' => [
                 [
+                    'route' => 'settings.workforce.time-control',
+                    'routes' => ['settings.workforce.time-control*'],
+                    'label' => 'Control horario',
+                    'permission' => 'settings.workforce_time_control.view',
+                ],
+                [
+                    'route' => 'workforce.schedule-roles.index',
+                    'routes' => ['workforce.schedule-roles.*'],
+                    'label' => 'Puestos de planificación',
+                    'permission' => ['settings.workforce_schedule_roles.manage', 'hr.workforce_schedules.edit'],
+                ],
+                [
+                    'route' => 'workforce.admin.devices',
+                    'routes' => ['workforce.admin.devices*', 'workforce.devices.*'],
+                    'label' => 'Tablets',
+                    'permission' => ['settings.workforce_devices.manage', 'hr.workforce_devices.manage'],
+                ],
+                [
+                    'route' => 'settings.workforce.absence-types',
+                    'routes' => ['settings.workforce.absence-types*'],
+                    'label' => 'Tipos de ausencia',
+                    'permission' => 'settings.workforce_absence_types.view',
+                ],
+                [
                     'route' => 'overtime-settings.index',
                     'routes' => ['overtime-settings.*', 'overtime-types.*'],
                     'label' => 'Ajustes de horas extras',
@@ -94,7 +118,7 @@ class SettingsNavigation
                 [
                     'route' => 'email-templates-settings.index',
                     'routes' => ['email-templates-settings.*'],
-                    'label' => 'Plantillas de email RRHH',
+                    'label' => 'Plantillas de email RR. HH.',
                     'permission' => 'settings.payroll_templates.manage',
                 ],
             ],
@@ -127,7 +151,7 @@ class SettingsNavigation
         };
     }
 
-    public static function userCanAccess(?string $permission): bool
+    public static function userCanAccess(string|array|null $permission): bool
     {
         $user = auth()->user();
         if ($user === null) {
@@ -138,7 +162,13 @@ class SettingsNavigation
             return $user->isSuperAdmin();
         }
 
-        return $user->isSuperAdmin() || $user->hasPermission($permission);
+        if ($user->isSuperAdmin()) {
+            return true;
+        }
+
+        $keys = is_array($permission) ? $permission : [$permission];
+
+        return $user->hasAnyPermission($keys);
     }
 
     /** @return Collection<int, array{href: string, label: string, active: bool}> */
@@ -270,6 +300,12 @@ class SettingsNavigation
             'settings.loan_types.manage',
             'settings.job_positions.manage',
             'settings.payroll_templates.manage',
+            'settings.workforce_time_control.view',
+            'settings.workforce_absence_types.view',
+            'settings.workforce_schedule_roles.manage',
+            'settings.workforce_devices.manage',
+            'hr.workforce_schedules.edit',
+            'hr.workforce_devices.manage',
         ];
 
         return $user->hasAnyPermission($permissions);

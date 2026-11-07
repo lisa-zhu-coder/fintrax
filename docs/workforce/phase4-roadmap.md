@@ -9,6 +9,7 @@ Documento de dependencias entre etapas. **Fases 4.1, 4.2 y 4.3 implementadas.**
 | 4.1 | Panel fichajes y jornadas (consulta) | Implementada |
 | 4.2 | Incidencias y correcciones auditadas | Implementada (capa efectiva; originales inmutables) |
 | 4.3 | Calendario de horarios y turnos | Implementada (planificación, puestos, ausencias, edición rápida) |
+| 4.3.8 | Validación / conciliación de jornadas | Implementada (Planificado vs Fichado vs Validado; matching determinista; snapshot `plan_version`; reopen tras corrección/republish) |
 | 4.4 | Cálculo automático horas (política laboral) | Pendiente |
 | 4.5 | Horas adicionales + integración progresiva con overtime | Pendiente |
 
@@ -22,6 +23,7 @@ Documento de dependencias entre etapas. **Fases 4.1, 4.2 y 4.3 implementadas.**
 - Permisos en `config/permissions.php`:
   - `hr.workforce_punches.view|correct`
   - `hr.workforce_schedules.view|edit`
+  - `hr.workforce_validations.view|propose|reconcile|reopen`
   - `hr.workforce_reports.export`
 
 ## Regla provisional de horas (4.1 + capa efectiva 4.2)

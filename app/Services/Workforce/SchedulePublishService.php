@@ -85,6 +85,19 @@ final class SchedulePublishService
                 'user_agent' => request()->userAgent(),
             ]);
 
+            app(WorkdayValidationService::class)->onPlanPublished(
+                (int) $plan->company_id,
+                (int) $plan->store_id,
+                $plan->period_start instanceof \DateTimeInterface
+                    ? $plan->period_start->format('Y-m-d')
+                    : (string) $plan->period_start,
+                $plan->period_end instanceof \DateTimeInterface
+                    ? $plan->period_end->format('Y-m-d')
+                    : (string) $plan->period_end,
+                (int) $draft->id,
+                $actor,
+            );
+
             return $draft->fresh();
         });
     }

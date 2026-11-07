@@ -257,6 +257,13 @@ final class PunchCorrectionService
                 'user_agent' => request()->userAgent(),
             ]);
 
+            if ($newStatus === CorrectionStatus::APPROVED && $locked->workday_id) {
+                $workday = WorkforceWorkday::query()->find($locked->workday_id);
+                if ($workday) {
+                    app(WorkdayValidationService::class)->onCorrectionApproved($workday, $reviewer);
+                }
+            }
+
             return $locked->fresh([
                 'requester', 'reviewer', 'employee', 'store', 'workday', 'punchEvent',
             ]);

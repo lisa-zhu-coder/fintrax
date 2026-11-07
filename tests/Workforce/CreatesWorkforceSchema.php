@@ -406,5 +406,46 @@ trait CreatesWorkforceSchema
             $table->json('meta')->nullable();
             $table->timestamps();
         });
+
+        Schema::create('workforce_workday_validations', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies');
+            $table->foreignId('store_id')->constrained('stores');
+            $table->foreignId('employee_id')->constrained('employees');
+            $table->date('work_date');
+            $table->unsignedBigInteger('workday_id')->nullable();
+            $table->unsignedBigInteger('plan_version_id')->nullable();
+            $table->string('status', 32)->default('pending');
+            $table->string('match_status', 32)->default('unmatched');
+            $table->json('matched_schedule_shift_ids')->nullable();
+            $table->json('confirmed_schedule_shift_ids')->nullable();
+            $table->json('proposal_intervals')->nullable();
+            $table->json('proposal_breaks')->nullable();
+            $table->json('planned_snapshot')->nullable();
+            $table->unsignedInteger('duration_seconds')->nullable();
+            $table->json('incident_flags')->nullable();
+            $table->text('notes')->nullable();
+            $table->unsignedBigInteger('proposed_by')->nullable();
+            $table->timestamp('proposed_at')->nullable();
+            $table->unsignedBigInteger('reconciled_by')->nullable();
+            $table->timestamp('reconciled_at')->nullable();
+            $table->unsignedBigInteger('reopened_by')->nullable();
+            $table->timestamp('reopened_at')->nullable();
+            $table->text('reopen_reason')->nullable();
+            $table->unsignedInteger('lock_version')->default(1);
+            $table->timestamps();
+            $table->unique(['company_id', 'store_id', 'employee_id', 'work_date'], 'wf_validations_natural_unique');
+        });
+
+        Schema::create('workforce_workday_validation_events', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('validation_id');
+            $table->unsignedBigInteger('actor_user_id')->nullable();
+            $table->string('action', 64);
+            $table->json('before')->nullable();
+            $table->json('after')->nullable();
+            $table->timestamps();
+        });
     }
 }

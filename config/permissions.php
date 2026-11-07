@@ -140,6 +140,7 @@ return [
                 ['key' => 'vacations', 'label' => 'Vacaciones', 'actions' => ['view', 'edit']],
                 ['key' => 'workforce_schedules', 'label' => 'Workforce · Horarios', 'actions' => ['view', 'edit']],
                 ['key' => 'workforce_punches', 'label' => 'Workforce · Fichajes', 'actions' => ['view', 'correct']],
+                ['key' => 'workforce_validations', 'label' => 'Workforce · Validación jornadas', 'actions' => ['view', 'propose', 'reconcile', 'reopen']],
                 ['key' => 'workforce_devices', 'label' => 'Workforce · Tablets', 'actions' => ['manage']],
                 ['key' => 'workforce_pins', 'label' => 'Workforce · PIN empleados', 'actions' => ['manage']],
                 ['key' => 'workforce_reports', 'label' => 'Workforce · Informes', 'actions' => ['export']],

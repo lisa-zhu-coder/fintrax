@@ -308,6 +308,33 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/workforce/devices/api/{device}/revoke', [\App\Http\Controllers\Workforce\DeviceAdminController::class, 'revoke'])->name('workforce.devices.revoke');
     Route::post('/workforce/employees/{employee}/pins', [\App\Http\Controllers\Workforce\PinAdminController::class, 'store'])->name('workforce.pins.store');
 
+    // Workforce · Horarios y turnos (Fase 4.3)
+    Route::get('/workforce/schedules', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'index'])->name('workforce.schedules.index');
+    Route::get('/workforce/schedules/day', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'day'])->name('workforce.schedules.day');
+    Route::get('/workforce/schedules/month', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'month'])->name('workforce.schedules.month');
+    Route::post('/workforce/schedules/shifts', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'storeShift'])->name('workforce.schedules.shifts.store');
+    Route::put('/workforce/schedules/shifts/{shift}', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'updateShift'])->name('workforce.schedules.shifts.update');
+    Route::post('/workforce/schedules/shifts/{shift}/update', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'updateShift'])->name('workforce.schedules.shifts.update.post');
+    Route::delete('/workforce/schedules/shifts/{shift}', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'destroyShift'])->name('workforce.schedules.shifts.destroy');
+    Route::post('/workforce/schedules/shifts/{shift}/delete', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'destroyShift'])->name('workforce.schedules.shifts.destroy.post');
+    Route::post('/workforce/schedules/absences', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'storeAbsence'])->name('workforce.schedules.absences.store');
+    Route::put('/workforce/schedules/absences/{absence}', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'updateAbsence'])->name('workforce.schedules.absences.update');
+    Route::post('/workforce/schedules/absences/{absence}/update', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'updateAbsence'])->name('workforce.schedules.absences.update.post');
+    Route::delete('/workforce/schedules/absences/{absence}', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'destroyAbsence'])->name('workforce.schedules.absences.destroy');
+    Route::post('/workforce/schedules/absences/{absence}/delete', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'destroyAbsence'])->name('workforce.schedules.absences.destroy.post');
+    Route::post('/workforce/schedules/publish', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'publish'])->name('workforce.schedules.publish');
+    Route::post('/workforce/schedules/copy-week', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'copyWeek'])->name('workforce.schedules.copy-week');
+    Route::post('/workforce/schedules/paste', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'paste'])->name('workforce.schedules.paste');
+    Route::post('/workforce/schedules/apply-template', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'applyTemplate'])->name('workforce.schedules.apply-template');
+    Route::post('/workforce/schedules/bulk-role', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'bulkRole'])->name('workforce.schedules.bulk-role');
+    Route::get('/workforce/schedule-roles', [\App\Http\Controllers\Workforce\ScheduleRoleController::class, 'index'])->name('workforce.schedule-roles.index');
+    Route::post('/workforce/schedule-roles', [\App\Http\Controllers\Workforce\ScheduleRoleController::class, 'store'])->name('workforce.schedule-roles.store');
+    Route::put('/workforce/schedule-roles/{role}', [\App\Http\Controllers\Workforce\ScheduleRoleController::class, 'update'])->name('workforce.schedule-roles.update');
+    Route::delete('/workforce/schedule-roles/{role}', [\App\Http\Controllers\Workforce\ScheduleRoleController::class, 'destroy'])->name('workforce.schedule-roles.destroy');
+    Route::get('/workforce/schedule-templates', [\App\Http\Controllers\Workforce\ScheduleTemplateController::class, 'index'])->name('workforce.schedule-templates.index');
+    Route::post('/workforce/schedule-templates', [\App\Http\Controllers\Workforce\ScheduleTemplateController::class, 'store'])->name('workforce.schedule-templates.store');
+    Route::delete('/workforce/schedule-templates/{template}', [\App\Http\Controllers\Workforce\ScheduleTemplateController::class, 'destroy'])->name('workforce.schedule-templates.destroy');
+
     // Ajustes - Horas extras (tipos + precios por empleada)
     Route::get('/settings/overtime', [OvertimeSettingController::class, 'index'])->name('overtime-settings.index');
     Route::put('/settings/overtime', [OvertimeSettingController::class, 'update'])->name('overtime-settings.update');

@@ -676,7 +676,7 @@
                     'hr.employees.view_own', 'hr.employees.view_store',
                     'hr.overtime.view_own', 'hr.overtime.view_store',
                     'hr.payroll.view', 'hr.payroll.upload', 'hr.payroll.send', 'hr.payroll.delete',
-                    'hr.vacations.view', 'hr.workforce_devices.manage', 'hr.workforce_punches.view',
+                    'hr.vacations.view', 'hr.workforce_devices.manage', 'hr.workforce_punches.view', 'hr.workforce_schedules.view',
                 ]))
                 {{-- RR.HH. (desplegable) --}}
                 <div>
@@ -714,6 +714,11 @@
                             <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
                             <span class="sidebar-submenu-text">Nóminas</span></a>
                         @endif
+                        @if(auth()->user()->hasPermission('hr.workforce_schedules.view'))
+                        <a href="{{ route('workforce.schedules.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.schedules.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
+                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                            <span class="sidebar-submenu-text">Horarios y turnos</span></a>
+                        @endif
                         @if(auth()->user()->hasPermission('hr.workforce_punches.view'))
                         <a href="{{ route('workforce.workdays.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.workdays.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
                             <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -721,6 +726,11 @@
                         <a href="{{ route('workforce.corrections.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.corrections.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
                             <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
                             <span class="sidebar-submenu-text">Correcciones fichaje</span></a>
+                        @endif
+                        @if(auth()->user()->hasPermission('hr.workforce_schedules.edit'))
+                        <a href="{{ route('workforce.schedule-roles.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.schedule-roles.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
+                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+                            <span class="sidebar-submenu-text">Configurar puestos</span></a>
                         @endif
                         @if(auth()->user()->hasPermission('hr.workforce_devices.manage'))
                         <a href="{{ route('workforce.admin.devices') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.admin.devices*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">

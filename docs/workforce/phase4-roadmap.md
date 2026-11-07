@@ -1,6 +1,6 @@
 # Workforce · Fase 4 — Roadmap administrativo
 
-Documento de dependencias entre etapas. **Fases 4.1 y 4.2 implementadas.**
+Documento de dependencias entre etapas. **Fases 4.1, 4.2 y 4.3 implementadas.**
 
 ## Estado
 
@@ -8,15 +8,17 @@ Documento de dependencias entre etapas. **Fases 4.1 y 4.2 implementadas.**
 |------|---------|--------|
 | 4.1 | Panel fichajes y jornadas (consulta) | Implementada |
 | 4.2 | Incidencias y correcciones auditadas | Implementada (capa efectiva; originales inmutables) |
-| 4.3 | Calendario de horarios y turnos | Pendiente (tabla `workforce_shifts` ya existe, sin UI) |
+| 4.3 | Calendario de horarios y turnos | Implementada (planificación, puestos, ausencias, edición rápida) |
 | 4.4 | Cálculo automático horas (política laboral) | Pendiente |
 | 4.5 | Horas adicionales + integración progresiva con overtime | Pendiente |
 
 ## Estructuras ya preparadas (sin UI/CRUD)
 
 - `workforce_punch_corrections` → 4.2 activa (insert/amend/void/accept_pending/reject_pending + capa efectiva).
-- `workforce_shifts` → base para 4.3 (turnos planificados por empleado/store).
-- `workforce_audit_logs` → auditoría transversal (usada en correcciones).
+- `workforce_shifts` → capa operativa materializada al publicar (4.3).
+- Planificación 4.3: `workforce_schedule_*`, `workforce_absence_types`, roles de color.
+- Catálogo: `docs/workforce/phase43-absence-catalog.md`.
+- `workforce_audit_logs` → auditoría (correcciones + planificación).
 - Permisos en `config/permissions.php`:
   - `hr.workforce_punches.view|correct`
   - `hr.workforce_schedules.view|edit`

@@ -1,5 +1,6 @@
 /* Service Worker Fintrax Workforce — solo assets estáticos del terminal. No cachea API. */
-const CACHE = 'fintrax-workforce-shell-v7';
+const CACHE_PREFIX = 'fintrax-workforce-shell-';
+const CACHE = CACHE_PREFIX + 'v8';
 const ASSETS = [
   '/workforce/terminal',
   '/workforce/css/terminal.css',
@@ -11,6 +12,7 @@ const ASSETS = [
   '/workforce/icons/icon-512.svg',
   '/workforce/icons/fintrax-logo.svg',
 ];
+const TERMINAL_PATHS = new Set(ASSETS);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -21,22 +23,22 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE)
+        .map((key) => caches.delete(key)))
     ).then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith('/api/')) {
-    return; // red directa; nunca cachear fichajes
-  }
-  if (event.request.method !== 'GET') return;
+  // El backoffice y la API siempre van a la red, aunque estén bajo /workforce/.
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin ||
+      !TERMINAL_PATHS.has(url.pathname)) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
+    caches.match(event.request, { cacheName: CACHE }).then((cached) => {
       const network = fetch(event.request).then((res) => {
-        if (res.ok && url.pathname.startsWith('/workforce/')) {
+        if (res.ok) {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put(event.request, copy));
         }

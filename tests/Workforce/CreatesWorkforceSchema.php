@@ -144,7 +144,10 @@ trait CreatesWorkforceSchema
             $table->uuid('uuid')->unique();
             $table->foreignId('company_id')->constrained('companies');
             $table->foreignId('store_id')->constrained('stores');
-            $table->foreignId('employee_id')->constrained('employees');
+            $table->unsignedBigInteger('employee_id')->nullable();
+            $table->unsignedBigInteger('schedule_role_id')->nullable();
+            $table->unsignedBigInteger('plan_version_id')->nullable();
+            $table->unsignedBigInteger('schedule_shift_id')->nullable();
             $table->timestamp('starts_at');
             $table->timestamp('ends_at');
             $table->string('timezone', 64)->default('Europe/Madrid');
@@ -153,6 +156,157 @@ trait CreatesWorkforceSchema
             $table->unsignedBigInteger('created_by')->nullable();
             $table->timestamps();
             $table->softDeletes();
+        });
+
+        Schema::create('workforce_schedule_roles', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('company_id')->constrained('companies');
+            $table->string('name');
+            $table->string('color', 7)->default('#64748B');
+            $table->boolean('is_active')->default(true);
+            $table->unsignedInteger('sort_order')->default(0);
+            $table->timestamps();
+            $table->softDeletes();
+        });
+
+        Schema::create('workforce_schedule_role_store', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('schedule_role_id');
+            $table->unsignedBigInteger('store_id');
+            $table->timestamps();
+        });
+
+        Schema::create('workforce_absence_types', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id')->nullable();
+            $table->string('code', 64);
+            $table->string('name');
+            $table->string('icon', 64)->nullable();
+            $table->string('legal_category', 64)->default('other');
+            $table->boolean('is_justified')->default(false);
+            $table->boolean('counts_as_effective_work')->default(false);
+            $table->boolean('covers_scheduled_obligation')->default(false);
+            $table->boolean('is_paid_by_employer')->default(false);
+            $table->boolean('affects_contractual_obligation')->default(true);
+            $table->boolean('requires_approval')->default(false);
+            $table->boolean('requires_documentation')->default(false);
+            $table->boolean('requires_labor_review')->default(false);
+            $table->boolean('is_absence_block')->default(true);
+            $table->boolean('copy_allowed')->default(false);
+            $table->string('default_coverage_mode', 16)->default('day');
+            $table->boolean('is_active')->default(true);
+            $table->unsignedInteger('sort_order')->default(0);
+            $table->timestamps();
+            $table->softDeletes();
+        });
+
+        Schema::create('workforce_absence_type_rules', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('absence_type_id');
+            $table->unsignedBigInteger('company_id')->nullable();
+            $table->date('valid_from')->nullable();
+            $table->date('valid_to')->nullable();
+            $table->json('flag_overrides')->nullable();
+            $table->string('source_note')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('workforce_schedule_plans', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies');
+            $table->foreignId('store_id')->constrained('stores');
+            $table->date('period_start');
+            $table->date('period_end');
+            $table->string('timezone', 64)->default('Europe/Madrid');
+            $table->timestamps();
+        });
+
+        Schema::create('workforce_schedule_plan_versions', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->unsignedBigInteger('plan_id');
+            $table->string('status', 32)->default('draft');
+            $table->unsignedInteger('version')->default(1);
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->unsignedBigInteger('published_by')->nullable();
+            $table->timestamp('published_at')->nullable();
+            $table->text('notes')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('workforce_schedule_templates', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies');
+            $table->unsignedBigInteger('store_id')->nullable();
+            $table->string('name');
+            $table->unsignedBigInteger('schedule_role_id')->nullable();
+            $table->unsignedInteger('planned_break_minutes')->default(0);
+            $table->text('notes')->nullable();
+            $table->boolean('is_active')->default(true);
+            $table->timestamps();
+            $table->softDeletes();
+        });
+
+        Schema::create('workforce_schedule_template_slots', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('template_id');
+            $table->time('starts_at');
+            $table->time('ends_at');
+            $table->boolean('ends_next_day')->default(false);
+            $table->unsignedInteger('sort_order')->default(0);
+            $table->timestamps();
+        });
+
+        Schema::create('workforce_schedule_shifts', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->unsignedBigInteger('plan_version_id');
+            $table->unsignedBigInteger('store_id');
+            $table->unsignedBigInteger('employee_id')->nullable();
+            $table->unsignedBigInteger('schedule_role_id')->nullable();
+            $table->unsignedBigInteger('source_template_id')->nullable();
+            $table->unsignedInteger('planned_break_minutes')->default(0);
+            $table->text('notes')->nullable();
+            $table->timestamps();
+            $table->softDeletes();
+        });
+
+        Schema::create('workforce_schedule_shift_slots', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('schedule_shift_id');
+            $table->timestamp('starts_at');
+            $table->timestamp('ends_at');
+            $table->unsignedInteger('sort_order')->default(0);
+            $table->timestamps();
+        });
+
+        Schema::create('workforce_schedule_absences', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->unsignedBigInteger('plan_version_id');
+            $table->unsignedBigInteger('employee_id');
+            $table->unsignedBigInteger('absence_type_id');
+            $table->date('starts_on');
+            $table->date('ends_on');
+            $table->time('starts_at')->nullable();
+            $table->time('ends_at')->nullable();
+            $table->string('coverage_mode', 16)->default('day');
+            $table->unsignedInteger('covered_minutes')->nullable();
+            $table->string('approval_status', 32)->default('approved');
+            $table->unsignedBigInteger('vacation_day_id')->nullable();
+            $table->text('notes')->nullable();
+            $table->timestamps();
+            $table->softDeletes();
+        });
+
+        Schema::create('employee_vacation_days', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id')->nullable();
+            $table->unsignedBigInteger('employee_id');
+            $table->date('date');
+            $table->timestamps();
         });
 
         Schema::create('workforce_workdays', function (Blueprint $table) {

@@ -15,6 +15,7 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         $this->call(RoleSeeder::class);
+        $this->call(WorkforceAbsenceTypeSeeder::class);
 
         $adminRole = Role::where('key', 'admin')->first();
         if (!$adminRole) {

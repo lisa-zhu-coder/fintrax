@@ -1,0 +1,419 @@
+@extends('layouts.app')
+
+@section('title', 'Horarios y turnos')
+
+@section('content')
+@php
+    $fmtMin = fn (int $m) => sprintf('%d:%02d', intdiv($m, 60), $m % 60);
+    $dayNames = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+    $rolesJson = $roles->map(fn ($r) => ['id' => $r->id, 'name' => $r->name, 'color' => $r->color])->values();
+    $absenceTypesJson = $absenceTypes->map(fn ($t) => [
+        'id' => $t->id,
+        'name' => $t->name,
+        'default_coverage_mode' => $t->default_coverage_mode ?? 'day',
+    ])->values();
+@endphp
+<div class="space-y-3" id="schedule-app"
+     data-plan-version-id="{{ $draft->id }}"
+     data-user-id="{{ auth()->id() }}"
+     data-store-id="{{ $store->id }}"
+     data-store-name="{{ $store->name }}"
+     data-can-edit="{{ $canEdit ? '1' : '0' }}"
+     data-paste-url="{{ route('workforce.schedules.paste') }}"
+     data-bulk-role-url="{{ route('workforce.schedules.bulk-role') }}"
+     data-shift-store-url="{{ route('workforce.schedules.shifts.store', [], false) }}"
+     data-absence-store-url="{{ route('workforce.schedules.absences.store', [], false) }}"
+     data-csrf="{{ csrf_token() }}"
+     data-roles='@json($rolesJson)'
+     data-absence-types='@json($absenceTypesJson)'
+     data-employees='@json($employees->map(fn ($e) => ["id" => $e->id, "name" => $e->full_name])->values())'>
+
+    <header class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+                <nav class="mb-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span>RR.HH.</span><span class="mx-1">/</span><span>Horarios y turnos</span>
+                </nav>
+                <h1 class="text-lg font-semibold text-slate-900 dark:text-slate-100">
+                    @if($viewMode === 'day') Planificación diaria
+                    @elseif($viewMode === 'month') Planificación mensual
+                    @else Planificación semanal
+                    @endif
+                </h1>
+                <p class="text-sm text-slate-500 dark:text-slate-400">
+                    @if($viewMode === 'day')
+                        {{ $anchor->format('d/m/Y') }} ·
+                    @elseif($viewMode === 'month')
+                        {{ $monthStart->translatedFormat('F Y') }} ·
+                    @else
+                        {{ $weekStart->format('d/m/Y') }} – {{ $weekEnd->format('d/m/Y') }} ·
+                    @endif
+                    Borrador v{{ $draft->version }}
+                    @if($published)
+                        · Publicado v{{ $published->version }}
+                    @else
+                        · Sin publicar
+                    @endif
+                </p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <a href="{{ route('workforce.schedules.day', ['store_id' => $store->id, 'date' => $anchor->toDateString()]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-1.5 text-xs font-semibold {{ $viewMode === 'day' ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300' : 'text-slate-700 dark:text-slate-200' }}">Día</a>
+                <a href="{{ route('workforce.schedules.index', ['store_id' => $store->id, 'week' => $weekStart->toDateString()]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-1.5 text-xs font-semibold {{ $viewMode === 'week' ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300' : 'text-slate-700 dark:text-slate-200' }}">Semana</a>
+                <a href="{{ route('workforce.schedules.month', ['store_id' => $store->id, 'date' => $anchor->toDateString()]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-1.5 text-xs font-semibold {{ $viewMode === 'month' ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300' : 'text-slate-700 dark:text-slate-200' }}">Mes</a>
+            </div>
+        </div>
+
+        <form method="GET" action="{{ $viewMode === 'day' ? route('workforce.schedules.day') : ($viewMode === 'month' ? route('workforce.schedules.month') : route('workforce.schedules.index')) }}" class="mt-3 flex flex-wrap items-end gap-2">
+            <label class="text-xs font-semibold text-slate-600 dark:text-slate-300">Establecimiento
+                <select name="store_id" class="mt-1 block rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm" onchange="this.form.submit()">
+                    @foreach($stores as $s)
+                        <option value="{{ $s->id }}" @selected($s->id === $store->id)>{{ $s->name }}</option>
+                    @endforeach
+                </select>
+            </label>
+            @if($viewMode === 'day')
+                <input type="hidden" name="date" value="{{ $anchor->toDateString() }}">
+                <a href="{{ route('workforce.schedules.day', ['store_id' => $store->id, 'date' => $prevDay]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">←</a>
+                <a href="{{ route('workforce.schedules.day', ['store_id' => $store->id, 'date' => $nextDay]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">→</a>
+            @elseif($viewMode === 'month')
+                <input type="hidden" name="date" value="{{ $monthStart->toDateString() }}">
+                <a href="{{ route('workforce.schedules.month', ['store_id' => $store->id, 'date' => $prevMonth]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">←</a>
+                <a href="{{ route('workforce.schedules.month', ['store_id' => $store->id, 'date' => $nextMonth]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">→</a>
+            @else
+                <input type="hidden" name="week" value="{{ $weekStart->toDateString() }}">
+                <a href="{{ route('workforce.schedules.index', ['store_id' => $store->id, 'week' => $prevWeek]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">←</a>
+                <a href="{{ route('workforce.schedules.index', ['store_id' => $store->id, 'week' => $nextWeek]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">→</a>
+            @endif
+            @if($canEdit)
+                <a href="{{ route('workforce.schedule-roles.index') }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Configurar puestos</a>
+                <a href="{{ route('workforce.schedule-templates.index') }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Plantillas</a>
+            @endif
+        </form>
+    </header>
+
+    @if(session('status'))
+        <div class="rounded-xl bg-emerald-50 dark:bg-emerald-900/30 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200">{{ session('status') }}</div>
+    @endif
+    @if($errors->any())
+        <div class="rounded-xl bg-rose-50 dark:bg-rose-900/30 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
+            <ul class="list-disc pl-5">@foreach($errors->all() as $e)<li>{{ $e }}</li>@endforeach</ul>
+        </div>
+    @endif
+
+    @if($canEdit)
+    <div class="flex flex-wrap items-center gap-2 rounded-2xl bg-white dark:bg-slate-800 p-3 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
+        <button type="button" id="btn-open-editor" class="rounded-xl bg-brand-600 px-3 py-2 text-sm font-semibold text-white">+ Añadir</button>
+        <button type="button" id="btn-copy-week" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">Copiar semana</button>
+        <button type="button" id="btn-bulk-role" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">Puesto masivo</button>
+        <form method="POST" action="{{ route('workforce.schedules.publish') }}" class="inline" onsubmit="return confirm('¿Publicar el borrador actual?');">
+            @csrf
+            <input type="hidden" name="plan_version_id" value="{{ $draft->id }}">
+            <button class="rounded-xl bg-[#224D5F] px-3 py-2 text-sm font-semibold text-white">Publicar</button>
+        </form>
+        <span class="self-center text-[11px] text-slate-500 dark:text-slate-400">Primer clic selecciona · Segundo clic abre el turno · Arrastra para varias celdas · ⌘C / ⌘V copia y pega turnos y ausencias</span>
+    </div>
+    @endif
+
+    @if($viewMode === 'month')
+    <div class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
+        <div class="grid grid-cols-7 gap-2 text-center text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-2">
+            @foreach($dayNames as $n)<div>{{ $n }}</div>@endforeach
+        </div>
+        <div class="grid grid-cols-7 gap-2">
+            @foreach($monthCells as $cell)
+                <a href="{{ route('workforce.schedules.day', ['store_id' => $store->id, 'date' => $cell['date']->toDateString()]) }}"
+                   class="min-h-[80px] rounded-xl border px-2 py-2 text-left transition hover:border-brand-400
+                   {{ $cell['in_month'] ? 'border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800' : 'border-transparent bg-slate-50/60 dark:bg-slate-900/40 opacity-50' }}
+                   {{ $cell['is_today'] ? 'ring-2 ring-brand-500' : '' }}">
+                    <div class="text-xs font-semibold tabular-nums {{ $cell['in_month'] ? 'text-slate-800 dark:text-slate-100' : 'text-slate-400' }}">{{ $cell['date']->format('j') }}</div>
+                    @if($cell['shift_count'] > 0)
+                        <div class="mt-1 text-[10px] font-semibold text-brand-700 dark:text-brand-300">{{ $cell['shift_count'] }} turnos</div>
+                    @endif
+                    @if($cell['absence_count'] > 0)
+                        <div class="text-[10px] font-semibold text-slate-600 dark:text-slate-300">{{ $cell['absence_count'] }} aus.</div>
+                    @endif
+                </a>
+            @endforeach
+        </div>
+    </div>
+    @else
+    <div class="overflow-auto rounded-2xl bg-white dark:bg-slate-800 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700 max-h-[78vh]">
+        <table class="min-w-[1200px] w-full border-collapse text-sm" id="schedule-grid">
+            <thead class="sticky top-0 z-20 bg-slate-100/95 dark:bg-slate-900/95 backdrop-blur">
+                <tr>
+                    <th class="sticky left-0 z-30 bg-slate-100 dark:bg-slate-900 px-3 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-slate-500 w-52 border-b border-slate-200 dark:border-slate-700">Empleado</th>
+                    @foreach($days as $i => $day)
+                        <th class="px-2 py-3 text-center border-b border-slate-200 dark:border-slate-700 min-w-[140px] {{ $day->isToday() ? 'bg-brand-50/80 dark:bg-brand-900/20' : '' }}">
+                            <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                                @if($viewMode === 'day') {{ $day->translatedFormat('l') }} @else {{ $dayNames[$i] }} @endif
+                            </div>
+                            <div class="mt-0.5 text-sm font-semibold tabular-nums text-slate-800 dark:text-slate-100">{{ $day->format('d/m') }}</div>
+                        </th>
+                    @endforeach
+                    <th class="px-3 py-3 text-right text-[11px] font-bold uppercase tracking-wide text-slate-500 border-b border-slate-200 dark:border-slate-700 w-24">Horas planificadas</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr class="border-b border-slate-100 dark:border-slate-700 bg-amber-50/40 dark:bg-amber-950/10" data-employee-id="" data-employee-name="Sin asignar">
+                    <td class="sticky left-0 z-10 bg-amber-50 dark:bg-slate-900 px-3 py-3 font-semibold text-amber-900 dark:text-amber-200">Sin asignar</td>
+                    @foreach($days as $day)
+                        @php $date = $day->toDateString(); @endphp
+                        <td class="align-top px-1.5 py-2 border-l border-slate-100 dark:border-slate-700 schedule-cell min-h-[88px] hover:bg-brand-50/40 dark:hover:bg-brand-900/10 cursor-pointer"
+                            data-date="{{ $date }}" data-employee-id="" data-employee-name="Sin asignar" tabindex="0">
+                            @foreach($draft->shifts->whereNull('employee_id') as $shift)
+                                @foreach($shift->slots as $slot)
+                                    @if(\Carbon\CarbonImmutable::parse($slot->getRawOriginal('starts_at'), 'Europe/Madrid')->toDateString() === $date)
+                                        @include('workforce.admin.schedules._shift_block', ['shift' => $shift, 'slot' => $slot])
+                                    @endif
+                                @endforeach
+                            @endforeach
+                        </td>
+                    @endforeach
+                    <td class="px-3 py-3 text-right tabular-nums font-semibold text-amber-700 dark:text-amber-300">{{ $fmtMin($unassignedMinutes) }}</td>
+                </tr>
+
+                @foreach($employees as $employee)
+                    @php $sum = $summaries[$employee->id] ?? null; @endphp
+                    <tr class="border-b border-slate-100 dark:border-slate-700 group" data-employee-id="{{ $employee->id }}" data-employee-name="{{ $employee->full_name }}">
+                        <td class="sticky left-0 z-10 bg-white dark:bg-slate-800 px-3 py-3 group-hover:bg-slate-50 dark:group-hover:bg-slate-800/80">
+                            <div class="font-medium text-slate-900 dark:text-slate-100">{{ $employee->full_name }}</div>
+                            <div class="text-[11px] text-slate-500">Contrato {{ number_format((float)$employee->hours, 1) }} h</div>
+                        </td>
+                        @foreach($days as $day)
+                            @php $date = $day->toDateString(); @endphp
+                            <td class="align-top px-1.5 py-2 border-l border-slate-100 dark:border-slate-700 schedule-cell min-h-[88px] hover:bg-brand-50/40 dark:hover:bg-brand-900/10 cursor-pointer {{ $day->isToday() ? 'bg-brand-50/20 dark:bg-brand-900/5' : '' }}"
+                                data-date="{{ $date }}" data-employee-id="{{ $employee->id }}" data-employee-name="{{ $employee->full_name }}" tabindex="0">
+                                @foreach($draft->shifts->where('employee_id', $employee->id) as $shift)
+                                    @foreach($shift->slots as $slot)
+                                        @if(\Carbon\CarbonImmutable::parse($slot->getRawOriginal('starts_at'), 'Europe/Madrid')->toDateString() === $date)
+                                            @include('workforce.admin.schedules._shift_block', ['shift' => $shift, 'slot' => $slot])
+                                        @endif
+                                    @endforeach
+                                @endforeach
+                                @foreach($draft->absences->where('employee_id', $employee->id) as $absence)
+                                    @php
+                                        $absStart = \Carbon\CarbonImmutable::parse($absence->getRawOriginal('starts_on'), 'Europe/Madrid')->toDateString();
+                                        $absEnd = \Carbon\CarbonImmutable::parse($absence->getRawOriginal('ends_on'), 'Europe/Madrid')->toDateString();
+                                    @endphp
+                                    @if($date >= $absStart && $date <= $absEnd)
+                                        @include('workforce.admin.schedules._absence_block', ['absence' => $absence])
+                                    @endif
+                                @endforeach
+                            </td>
+                        @endforeach
+                        <td class="px-3 py-3 text-right">
+                            <div class="tabular-nums font-semibold text-slate-800 dark:text-slate-100">{{ $fmtMin($sum['planned_work_minutes'] ?? 0) }}</div>
+                            @if(($sum['unjustified_absence_count'] ?? 0) > 0)
+                                <div class="text-[10px] text-rose-600 dark:text-rose-400">
+                                    {{ $sum['unjustified_absence_count'] === 1 ? '1 falta injustificada' : $sum['unjustified_absence_count'].' faltas injustificadas' }}
+                                </div>
+                            @endif
+                        </td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+    @endif
+
+    @if(($versions ?? collect())->isNotEmpty())
+    <details class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
+        <summary class="cursor-pointer text-sm font-semibold text-slate-800 dark:text-slate-100">Historial de versiones (semana {{ $weekStart->format('d/m') }})</summary>
+        <ul class="mt-3 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+            @foreach($versions as $ver)
+                <li class="flex flex-wrap gap-2">
+                    <span class="font-semibold">v{{ $ver->version }}</span>
+                    <span class="uppercase tracking-wide {{ $ver->status === 'published' ? 'text-emerald-600' : ($ver->status === 'draft' ? 'text-amber-600' : 'text-slate-400') }}">{{ $ver->status }}</span>
+                    @if($ver->published_at)
+                        <span>publicado {{ $ver->published_at->timezone('Europe/Madrid')->format('d/m/Y H:i') }}</span>
+                    @endif
+                </li>
+            @endforeach
+        </ul>
+    </details>
+    @endif
+
+    <p class="text-xs text-slate-500 dark:text-slate-400">
+        Las ausencias se muestran siempre en gris. El resumen de horas planificadas no es cálculo laboral definitivo (Fase 4.4).
+    </p>
+
+    @if($canEdit)
+    {{-- Drawer editor contextual --}}
+    <div id="schedule-drawer-backdrop" class="fixed inset-0 z-40 bg-slate-900/40 hidden" aria-hidden="true"></div>
+    <aside id="schedule-drawer" class="fixed inset-y-0 right-0 z-50 w-full max-w-md translate-x-full transform bg-white dark:bg-slate-800 shadow-2xl transition-transform duration-200 flex flex-col" aria-hidden="true">
+        <div class="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-700 px-4 py-3">
+            <div>
+                <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500" id="drawer-store">{{ $store->name }}</p>
+                <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100" id="drawer-title">Nuevo</h2>
+                <p class="text-sm text-slate-500 dark:text-slate-400" id="drawer-context">—</p>
+            </div>
+            <button type="button" id="drawer-close" class="rounded-lg border border-slate-200 dark:border-slate-600 px-2 py-1 text-sm">✕</button>
+        </div>
+
+        <div class="flex border-b border-slate-200 dark:border-slate-700 px-2 pt-2 gap-1">
+            <button type="button" class="drawer-tab flex-1 rounded-t-xl px-3 py-2 text-sm font-semibold" data-tab="shift">Turno</button>
+            <button type="button" class="drawer-tab flex-1 rounded-t-xl px-3 py-2 text-sm font-semibold" data-tab="absence">Ausencia</button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+            <div id="drawer-errors" class="hidden rounded-xl bg-rose-50 dark:bg-rose-900/30 px-3 py-2 text-sm text-rose-800 dark:text-rose-200"></div>
+
+            <form id="form-shift" class="space-y-3">
+                @csrf
+                <input type="hidden" name="plan_version_id" value="{{ $draft->id }}">
+                <input type="hidden" name="shift_id" id="shift_id" value="">
+                <input type="hidden" name="date" id="shift_date" value="">
+
+                <label class="block text-xs font-semibold">Empleado
+                    <select name="employee_id" id="shift_employee_id" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                        <option value="">Sin asignar</option>
+                        @foreach($employees as $e)
+                            <option value="{{ $e->id }}">{{ $e->full_name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+
+                <label class="block text-xs font-semibold">Fecha
+                    <input type="date" id="shift_date_display" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                </label>
+
+                <label class="block text-xs font-semibold">Puesto
+                    <select name="schedule_role_id" id="shift_role_id" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                        <option value="">— Neutro —</option>
+                        @foreach($roles as $role)
+                            <option value="{{ $role->id }}" data-color="{{ $role->color }}">{{ $role->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <div id="role-color-preview" class="h-2 rounded-full bg-slate-300 dark:bg-slate-600"></div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <label class="text-xs font-semibold">Inicio
+                        <input type="time" name="start_time" id="shift_start" value="09:00" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                    </label>
+                    <label class="text-xs font-semibold">Fin
+                        <input type="time" name="end_time" id="shift_end" value="17:00" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                    </label>
+                </div>
+
+                <details class="rounded-xl border border-slate-200 dark:border-slate-600 p-3">
+                    <summary class="cursor-pointer text-xs font-semibold">Franja 2 (turno partido)</summary>
+                    <div class="mt-2 grid grid-cols-2 gap-2">
+                        <label class="text-xs font-semibold">Inicio
+                            <input type="time" name="start_time_2" id="shift_start_2" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                        </label>
+                        <label class="text-xs font-semibold">Fin
+                            <input type="time" name="end_time_2" id="shift_end_2" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                        </label>
+                    </div>
+                </details>
+
+                <label class="block text-xs font-semibold">Descanso previsto (min)
+                    <input type="number" name="planned_break_minutes" id="shift_break" value="0" min="0" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                </label>
+
+                <p class="text-xs text-slate-500">Duración prevista: <span id="shift-duration" class="font-semibold text-slate-800 dark:text-slate-100">8:00</span></p>
+
+                <fieldset>
+                    <legend class="text-xs font-semibold">Repetir en la semana</legend>
+                    <div class="mt-2 flex flex-wrap gap-2" id="shift-repeat">
+                        @foreach([1=>'L',2=>'M',3=>'X',4=>'J',5=>'V',6=>'S',7=>'D'] as $dow => $label)
+                            <label class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-600 px-2 py-1 text-xs">
+                                <input type="checkbox" name="repeat_weekdays[]" value="{{ $dow }}" class="shift-repeat-day"> {{ $label }}
+                            </label>
+                        @endforeach
+                    </div>
+                </fieldset>
+
+                <label class="block text-xs font-semibold">Notas
+                    <textarea name="notes" id="shift_notes" rows="2" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm"></textarea>
+                </label>
+            </form>
+
+            <form id="form-absence" class="space-y-3 hidden">
+                @csrf
+                <input type="hidden" name="plan_version_id" value="{{ $draft->id }}">
+                <input type="hidden" name="absence_id" id="absence_id" value="">
+                <input type="hidden" name="date" id="absence_date" value="">
+
+                <label class="block text-xs font-semibold">Empleado
+                    <select name="employee_id" id="absence_employee_id" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                        <option value="">Seleccionar…</option>
+                        @foreach($employees as $e)
+                            <option value="{{ $e->id }}">{{ $e->full_name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+
+                <label class="block text-xs font-semibold">Fecha
+                    <input type="date" id="absence_date_display" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                </label>
+
+                <label class="block text-xs font-semibold">Tipo (siempre gris en calendario)
+                    <select name="absence_type_id" id="absence_type_id" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                        @foreach($absenceTypes as $t)
+                            <option value="{{ $t->id }}" data-mode="{{ $t->default_coverage_mode ?? 'day' }}">{{ $t->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+
+                <label class="block text-xs font-semibold">Modalidad
+                    <select name="coverage_mode" id="absence_mode" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                        <option value="day">Todo el día</option>
+                        <option value="half">Medio día</option>
+                        <option value="custom">Personalizar horas</option>
+                    </select>
+                </label>
+
+                <label class="block text-xs font-semibold hidden" id="absence-hours-wrap">Horas
+                    <input type="number" name="custom_hours" id="absence_hours" min="0.5" step="0.5" value="8" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+                </label>
+
+                <fieldset>
+                    <legend class="text-xs font-semibold">Repetir en la semana</legend>
+                    <div class="mt-2 flex flex-wrap gap-2">
+                        @foreach([1=>'L',2=>'M',3=>'X',4=>'J',5=>'V',6=>'S',7=>'D'] as $dow => $label)
+                            <label class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-600 px-2 py-1 text-xs">
+                                <input type="checkbox" name="repeat_weekdays[]" value="{{ $dow }}" class="absence-repeat-day"> {{ $label }}
+                            </label>
+                        @endforeach
+                    </div>
+                </fieldset>
+
+                <label class="block text-xs font-semibold">Notas
+                    <textarea name="notes" id="absence_notes" rows="2" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm"></textarea>
+                </label>
+            </form>
+        </div>
+
+        <div class="border-t border-slate-200 dark:border-slate-700 px-4 py-3 flex flex-wrap gap-2 justify-end bg-slate-50 dark:bg-slate-900/40">
+            <button type="button" id="drawer-cancel" class="rounded-xl border border-slate-200 dark:border-slate-600 px-4 py-2 text-sm font-semibold">Cancelar</button>
+            <button type="button" id="drawer-save" class="rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white">Guardar</button>
+        </div>
+    </aside>
+
+    <dialog id="modal-copy-week" class="rounded-2xl p-0 w-full max-w-lg backdrop:bg-slate-900/40">
+        <form method="POST" action="{{ route('workforce.schedules.copy-week') }}" class="bg-white dark:bg-slate-800 p-4 space-y-3">
+            @csrf
+            <h2 class="text-sm font-semibold">Copiar semana</h2>
+            <input type="hidden" name="store_id" value="{{ $store->id }}">
+            <input type="hidden" name="source_week" value="{{ $weekStart->toDateString() }}">
+            <label class="block text-xs font-semibold">Semana destino
+                <input type="date" name="target_week" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+            </label>
+            <label class="flex items-center gap-2 text-xs">
+                <input type="checkbox" name="replace_draft" value="1"> Sustituir turnos del borrador destino
+            </label>
+            <div class="flex gap-2 justify-end">
+                <button type="button" onclick="document.getElementById('modal-copy-week').close()" class="rounded-xl border px-3 py-2 text-sm">Cancelar</button>
+                <button class="rounded-xl bg-brand-600 px-3 py-2 text-sm font-semibold text-white">Copiar</button>
+            </div>
+        </form>
+    </dialog>
+    @endif
+</div>
+
+@if($canEdit)
+<script src="{{ asset('workforce/js/schedule-editor.js') }}?v=9" defer></script>
+@endif
+@endsection

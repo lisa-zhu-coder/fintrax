@@ -141,17 +141,23 @@
                             @endif
                         @endif
                     </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Horas contratadas *</span>
-                        <input type="number" name="hours" step="0.5" min="0" value="{{ $oldInput['hours'] ?? old('hours') }}" required class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
+                    @include('employees.partials.labor-contract-fields', [
+                        'mode' => 'create',
+                        'oldInput' => $oldInput ?? [],
+                        'employeeHours' => $oldInput['hours'] ?? old('hours'),
+                        'contractFeatureEnabled' => $contractFeatureEnabled ?? true,
+                        'canAssignContract' => $canAssignContract ?? false,
+                        'contractProfiles' => $contractProfiles ?? collect(),
+                        'currentContract' => null,
+                        'contractHistory' => collect(),
+                    ])
                     <label class="block">
                         <span class="text-xs font-semibold text-slate-700">Fecha de inicio *</span>
-                        <input type="date" name="start_date" value="{{ $oldInput['start_date'] ?? old('start_date') }}" required class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
+                        <input type="date" name="start_date" value="{{ $oldInput['start_date'] ?? old('start_date') }}" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
                     </label>
                     <label class="block">
                         <span class="text-xs font-semibold text-slate-700">Fecha de finalización</span>
-                        <input type="date" name="end_date" value="{{ $oldInput['end_date'] ?? old('end_date') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
+                        <input type="date" name="end_date" value="{{ $oldInput['end_date'] ?? old('end_date') }}" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
                     </label>
                     <label class="block md:col-span-2">
                         <span class="text-xs font-semibold text-slate-700">Tiendas a las que pertenece *</span>

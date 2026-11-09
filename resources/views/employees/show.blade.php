@@ -95,24 +95,36 @@
             @endif
 
             <!-- Información Laboral -->
-            <div class="rounded-xl border-2 border-emerald-100 bg-emerald-50/30 p-4 ring-1 ring-emerald-100">
-                <h3 class="mb-4 text-sm font-semibold text-emerald-900">Información Laboral</h3>
+            @php
+                $hoursOrigin = $hoursOrigin ?? 'ficha';
+                $effectiveWeeklyHours = $effectiveWeeklyHours ?? ($employee->hours !== null ? (float) $employee->hours : null);
+                $currentContract = $currentContract ?? null;
+                $contractHistory = $contractHistory ?? collect();
+                $originLabels = [
+                    'personalizadas' => 'personalizadas',
+                    'perfil' => 'del perfil',
+                    'ficha' => 'de la ficha',
+                ];
+            @endphp
+            <div class="rounded-xl border-2 border-emerald-100 dark:border-emerald-900/40 bg-emerald-50/30 dark:bg-emerald-900/10 p-4 ring-1 ring-emerald-100 dark:ring-emerald-900/30" id="informacion-laboral">
+                <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <h3 class="text-sm font-semibold text-emerald-900 dark:text-emerald-200">Información Laboral</h3>
+                    @if(auth()->user()->hasPermission('hr.employees.configure') || auth()->user()->hasPermission('hr.employees.edit'))
+                        <a href="{{ route('employees.edit', $employee) }}" class="text-xs font-semibold text-[#1F8F84] hover:underline">Editar jornada</a>
+                    @endif
+                </div>
                 <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <div>
                         <span class="text-xs font-semibold text-slate-500">Puesto</span>
-                        <div class="mt-1 text-sm font-semibold text-slate-900">{{ $employee->position }}</div>
-                    </div>
-                    <div>
-                        <span class="text-xs font-semibold text-slate-500">Horas contratadas</span>
-                        <div class="mt-1 text-sm text-slate-900">{{ $employee->hours }} horas</div>
+                        <div class="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">{{ $employee->position }}</div>
                     </div>
                     <div>
                         <span class="text-xs font-semibold text-slate-500">Fecha de inicio</span>
-                        <div class="mt-1 text-sm text-slate-900">{{ $employee->start_date->format('d/m/Y') }}</div>
+                        <div class="mt-1 text-sm text-slate-900 dark:text-slate-100">{{ $employee->start_date->format('d/m/Y') }}</div>
                     </div>
                     <div>
                         <span class="text-xs font-semibold text-slate-500">Fecha de finalización</span>
-                        <div class="mt-1 text-sm text-slate-900">{{ $employee->end_date ? $employee->end_date->format('d/m/Y') : '—' }}</div>
+                        <div class="mt-1 text-sm text-slate-900 dark:text-slate-100">{{ $employee->end_date ? $employee->end_date->format('d/m/Y') : '—' }}</div>
                     </div>
                     <div class="md:col-span-2">
                         <span class="text-xs font-semibold text-slate-500">Tiendas</span>
@@ -124,7 +136,7 @@
                                     </span>
                                 @else
                                     @foreach($employee->stores as $store)
-                                        <span class="inline-flex items-center rounded-full px-2 py-1 text-xs font-medium bg-slate-100 text-slate-700 mr-2">
+                                        <span class="inline-flex items-center rounded-full px-2 py-1 text-xs font-medium bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 mr-2">
                                             {{ $store->name }}
                                         </span>
                                     @endforeach
@@ -134,6 +146,101 @@
                             @endif
                         </div>
                     </div>
+                </div>
+
+                <div class="mt-4 rounded-xl border border-emerald-200/80 dark:border-emerald-800/80 bg-white/70 dark:bg-slate-800/40 p-3 space-y-3">
+                    <p class="text-xs font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-200">Contrato y jornada</p>
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                            <span class="text-xs font-semibold text-slate-500">Tipo de jornada</span>
+                            <div class="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                {{ $currentContract?->profile?->name ?? 'Jornada manual' }}
+                            </div>
+                        </div>
+                        <div>
+                            <span class="text-xs font-semibold text-slate-500">Jornada contratada</span>
+                            <div class="mt-1 text-sm text-slate-900 dark:text-slate-100">
+                                @if($effectiveWeeklyHours !== null)
+                                    {{ rtrim(rtrim(number_format((float) $effectiveWeeklyHours, 2, '.', ''), '0'), '.') }} horas semanales
+                                    @if($hoursOrigin === 'personalizadas')
+                                        <span class="text-xs text-amber-700 dark:text-amber-300">(excepción)</span>
+                                    @elseif($hoursOrigin === 'perfil')
+                                        <span class="text-xs text-slate-500">(del tipo de jornada)</span>
+                                    @endif
+                                @else
+                                    —
+                                @endif
+                            </div>
+                        </div>
+                        <div>
+                            <span class="text-xs font-semibold text-slate-500">Fecha de aplicación</span>
+                            <div class="mt-1 text-sm text-slate-900 dark:text-slate-100">
+                                {{ $currentContract?->valid_from?->format('d/m/Y') ?? 'Sin historial registrado' }}
+                            </div>
+                        </div>
+                        @if($currentContract?->profile?->collective_agreement_ref)
+                        <div>
+                            <span class="text-xs font-semibold text-slate-500">Convenio de referencia</span>
+                            <div class="mt-1 text-sm text-slate-900 dark:text-slate-100">{{ $currentContract->profile->collective_agreement_ref }}</div>
+                        </div>
+                        @endif
+                    </div>
+
+                    @if(($contractHistory ?? collect())->isNotEmpty())
+                        <details class="pt-1 border-t border-emerald-100 dark:border-emerald-900/40">
+                            <summary class="cursor-pointer list-none py-1.5 text-xs font-semibold text-[#1F8F84] hover:underline">
+                                Consultar cambios anteriores
+                            </summary>
+                            <div class="mt-1 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-600">
+                                <table class="min-w-full text-xs">
+                                    <thead class="bg-white/70 dark:bg-slate-800/70 text-slate-500">
+                                        <tr>
+                                            <th class="px-2 py-1.5 text-left font-semibold">Tipo de jornada</th>
+                                            <th class="px-2 py-1.5 text-left font-semibold">Horas</th>
+                                            <th class="px-2 py-1.5 text-left font-semibold">Desde</th>
+                                            <th class="px-2 py-1.5 text-left font-semibold">Hasta</th>
+                                            <th class="px-2 py-1.5 text-left font-semibold">Estado</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-slate-100 dark:divide-slate-700 bg-white dark:bg-slate-800/50">
+                                        @php $statusSvc = app(\App\Services\Workforce\ContractProfileService::class); @endphp
+                                        @foreach($contractHistory as $row)
+                                            @php
+                                                $status = $statusSvc->assignmentStatusLabel($row);
+                                                $highlight = str_contains($status, 'vigente') || $status === 'Actual';
+                                            @endphp
+                                            <tr>
+                                                <td class="px-2 py-1.5 text-slate-900 dark:text-slate-100">
+                                                    {{ $row->profile?->name ?? 'Manual' }}
+                                                    @if($row->isTemporary())
+                                                        <span class="text-amber-700 dark:text-amber-300">(temporal)</span>
+                                                    @elseif($row->isReturn())
+                                                        <span class="text-slate-500">(retorno)</span>
+                                                    @endif
+                                                </td>
+                                                <td class="px-2 py-1.5 tabular-nums">
+                                                    @if($row->weekly_hours_override !== null)
+                                                        {{ rtrim(rtrim(number_format((float) $row->weekly_hours_override, 2, '.', ''), '0'), '.') }} h
+                                                    @elseif($row->profile?->weekly_hours !== null)
+                                                        {{ rtrim(rtrim(number_format((float) $row->profile->weekly_hours, 2, '.', ''), '0'), '.') }} h
+                                                    @else
+                                                        —
+                                                    @endif
+                                                </td>
+                                                <td class="px-2 py-1.5">{{ $row->valid_from?->format('d/m/Y') }}</td>
+                                                <td class="px-2 py-1.5">{{ $row->valid_to?->format('d/m/Y') ?? '—' }}</td>
+                                                <td class="px-2 py-1.5">
+                                                    <span class="{{ $highlight ? 'font-semibold text-emerald-700 dark:text-emerald-300' : 'text-slate-500' }}">{{ $status }}</span>
+                                                </td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
+                    @else
+                        <p class="text-[11px] text-slate-500 pt-1 border-t border-emerald-100 dark:border-emerald-900/40">Sin historial registrado</p>
+                    @endif
                 </div>
             </div>
 

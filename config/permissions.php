@@ -155,6 +155,8 @@ return [
                 ['key' => 'objectives', 'label' => 'Objetivos de venta', 'actions' => ['view', 'create', 'edit', 'delete']],
                 ['key' => 'overtime', 'label' => 'Ajustes horas extras', 'actions' => ['view', 'edit']],
                 ['key' => 'workforce_time_control', 'label' => 'Ajustes · Control horario (reglas)', 'actions' => ['view', 'edit']],
+                ['key' => 'workforce_labor_policies', 'label' => 'Ajustes · Políticas laborales', 'actions' => ['view', 'edit']],
+                ['key' => 'workforce_contract_profiles', 'label' => 'Ajustes · Perfiles contractuales', 'actions' => ['view', 'edit']],
                 ['key' => 'workforce_absence_types', 'label' => 'Ajustes · Tipos de ausencia', 'actions' => ['view', 'edit']],
                 ['key' => 'workforce_schedule_roles', 'label' => 'Ajustes · Puestos de planificación', 'actions' => ['manage']],
                 ['key' => 'workforce_devices', 'label' => 'Ajustes · Tablets Workforce', 'actions' => ['manage']],

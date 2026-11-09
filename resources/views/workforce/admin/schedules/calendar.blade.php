@@ -177,7 +177,7 @@
                     <tr class="border-b border-slate-100 dark:border-slate-700 group" data-employee-id="{{ $employee->id }}" data-employee-name="{{ $employee->full_name }}">
                         <td class="sticky left-0 z-10 bg-white dark:bg-slate-800 px-3 py-3 group-hover:bg-slate-50 dark:group-hover:bg-slate-800/80">
                             <div class="font-medium text-slate-900 dark:text-slate-100">{{ $employee->full_name }}</div>
-                            <div class="text-[11px] text-slate-500">Contrato {{ number_format((float)$employee->hours, 1) }} h</div>
+                            <div class="text-[11px] text-slate-500">Contrato {{ number_format((float) (app(\App\Services\Workforce\ContractProfileService::class)->weeklyHoursFor($employee) ?? $employee->hours ?? 0), 1) }} h</div>
                         </td>
                         @foreach($days as $day)
                             @php $date = $day->toDateString(); @endphp

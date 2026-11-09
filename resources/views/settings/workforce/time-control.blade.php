@@ -73,8 +73,13 @@
         </div>
 
         <div>
-            <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Tolerancias (avisos)</h2>
-            <p class="text-xs text-slate-500 mt-1">Clasifican diferencias sin modificar la hora registrada. Distintas de la regla de cómputo.</p>
+            <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Tolerancias de propuesta Validado</h2>
+            <p class="text-xs text-slate-500 mt-1">
+                Clasifican si una diferencia está «dentro» o «fuera» de tolerancia al proponer la columna Validado.
+                No modifican la hora fichada ni sustituyen los
+                <a href="{{ route('settings.workforce.labor-policies') }}" class="font-medium text-[#1F8F84] hover:underline">avisos de puntualidad de Políticas laborales</a>
+                (concepto distinto, no sincronizado).
+            </p>
             <div class="mt-3 grid grid-cols-2 md:grid-cols-4 gap-3">
                 @foreach([
                     'tolerance_early_arrival_minutes' => 'Llegada anticipada',

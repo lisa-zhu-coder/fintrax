@@ -343,11 +343,26 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/workforce/schedule-templates', [\App\Http\Controllers\Workforce\ScheduleTemplateController::class, 'store'])->name('workforce.schedule-templates.store');
     Route::delete('/workforce/schedule-templates/{template}', [\App\Http\Controllers\Workforce\ScheduleTemplateController::class, 'destroy'])->name('workforce.schedule-templates.destroy');
 
-    // Ajustes RR.HH. · Control horario (reglas de propuesta Validado)
+    // Ajustes RR.HH. · Control horario (propuesta Validado) vs políticas laborales (4.4.1)
     Route::get('/settings/workforce/time-control', [\App\Http\Controllers\Settings\WorkforceTimeControlSettingsController::class, 'index'])->name('settings.workforce.time-control');
     Route::post('/settings/workforce/time-control', [\App\Http\Controllers\Settings\WorkforceTimeControlSettingsController::class, 'update'])->name('settings.workforce.time-control.update');
+    Route::get('/settings/workforce/labor-policies', [\App\Http\Controllers\Settings\WorkforceLaborPolicySettingsController::class, 'index'])->name('settings.workforce.labor-policies');
+    Route::post('/settings/workforce/labor-policies', [\App\Http\Controllers\Settings\WorkforceLaborPolicySettingsController::class, 'update'])->name('settings.workforce.labor-policies.update');
+    Route::get('/settings/workforce/contract-profiles', [\App\Http\Controllers\Settings\WorkforceContractProfileSettingsController::class, 'index'])->name('settings.workforce.contract-profiles');
+    Route::post('/settings/workforce/contract-profiles', [\App\Http\Controllers\Settings\WorkforceContractProfileSettingsController::class, 'store'])->name('settings.workforce.contract-profiles.store');
+    Route::put('/settings/workforce/contract-profiles/{profile}', [\App\Http\Controllers\Settings\WorkforceContractProfileSettingsController::class, 'update'])->name('settings.workforce.contract-profiles.update');
+    Route::post('/settings/workforce/contract-profiles/{profile}/deactivate', [\App\Http\Controllers\Settings\WorkforceContractProfileSettingsController::class, 'deactivate'])->name('settings.workforce.contract-profiles.deactivate');
+    // Compatibilidad: la asignación vive en la ficha del empleado.
+    Route::post('/settings/workforce/contract-profiles/assign', [EmployeeController::class, 'assignContractProfileLegacy'])->name('settings.workforce.contract-profiles.assign');
+    Route::post('/employees/{employee}/contract-assignment', [EmployeeController::class, 'assignContractProfile'])->name('employees.contract-assignment');
+    Route::post('/employees/{employee}/contract-temporary', [EmployeeController::class, 'storeTemporaryContractChange'])->name('employees.contract-temporary');
+    Route::post('/employees/{employee}/contract-temporary/{assignment}/cancel', [EmployeeController::class, 'cancelTemporaryContractChange'])->name('employees.contract-temporary.cancel');
+    Route::post('/employees/{employee}/contract-temporary/{assignment}/reschedule', [EmployeeController::class, 'rescheduleTemporaryContractChange'])->name('employees.contract-temporary.reschedule');
     Route::get('/settings/workforce/absence-types', [\App\Http\Controllers\Settings\WorkforceAbsenceTypesSettingsController::class, 'index'])->name('settings.workforce.absence-types');
+    Route::get('/settings/workforce/absence-types/{type}/advanced', [\App\Http\Controllers\Settings\WorkforceAbsenceTypesSettingsController::class, 'advancedPanel'])->name('settings.workforce.absence-types.advanced');
+    Route::post('/settings/workforce/absence-types/bulk', [\App\Http\Controllers\Settings\WorkforceAbsenceTypesSettingsController::class, 'bulkUpdate'])->name('settings.workforce.absence-types.bulk');
     Route::put('/settings/workforce/absence-types/{type}', [\App\Http\Controllers\Settings\WorkforceAbsenceTypesSettingsController::class, 'update'])->name('settings.workforce.absence-types.update');
+    Route::post('/settings/workforce/absence-types/{type}/rules', [\App\Http\Controllers\Settings\WorkforceAbsenceTypesSettingsController::class, 'publishRule'])->name('settings.workforce.absence-types.rules');
 
     // Ajustes - Horas extras (tipos + precios por empleada)
     Route::get('/settings/overtime', [OvertimeSettingController::class, 'index'])->name('overtime-settings.index');

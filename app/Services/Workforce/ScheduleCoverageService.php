@@ -37,7 +37,8 @@ final class ScheduleCoverageService
         CarbonImmutable $weekEnd,
         ?float $dailyReferenceMinutes = null,
     ): array {
-        $contractualHours = (float) ($employee->hours ?? 0);
+        // Fuente efectiva Workforce: personalización > perfil > employees.hours
+        $contractualHours = (float) (app(ContractProfileService::class)->weeklyHoursFor($employee, $weekStart) ?? $employee->hours ?? 0);
         $dailyRef = $dailyReferenceMinutes ?? ($contractualHours > 0 ? (int) round(($contractualHours / 5) * 60) : 8 * 60);
 
         $shifts = $version->shifts()
@@ -67,8 +68,25 @@ final class ScheduleCoverageService
         foreach ($absences as $absence) {
             $minutes = $this->absenceCoveredMinutes($absence, $dailyRef, $weekStart, $weekEnd);
             $flags = $absence->type?->effectiveFlags((int) $employee->company_id, $absence->starts_on) ?? [];
+            $group = $flags['counter_group'] ?? null;
 
-            if (! empty($flags['is_absence_block']) && empty($flags['is_justified'])) {
+            // Compatibilidad legacy: bloque injustificado no cubierto → excluded
+            // (también si el default de migración dejó counter_group=neutral).
+            if (
+                ($group === null || $group === '' || $group === 'neutral')
+                && ! empty($flags['is_absence_block'])
+                && empty($flags['is_justified'])
+                && empty($flags['covers_scheduled_obligation'])
+            ) {
+                $group = 'excluded';
+            } elseif (! empty($flags['covers_scheduled_obligation']) && $group !== 'excluded') {
+                // Legacy / sync: covers_scheduled_obligation implica included en el contador.
+                $group = 'included';
+            } elseif ($group === null || $group === '') {
+                $group = 'neutral';
+            }
+
+            if ($group === 'excluded' && empty($flags['is_justified'])) {
                 $unjustified += $minutes;
                 $unjustifiedAbsences[] = $absence;
                 $incidents[] = 'Ausencia no justificada: '.$absence->type->name;
@@ -82,7 +100,9 @@ final class ScheduleCoverageService
             if (! empty($flags['is_justified'])) {
                 $justified += $minutes;
             }
-            if (! empty($flags['covers_scheduled_obligation'])) {
+
+            // Contador = cobertura de jornada. Neutral no suma ni genera deuda por sí sola.
+            if ($group === 'included') {
                 $covered += $minutes;
             }
         }

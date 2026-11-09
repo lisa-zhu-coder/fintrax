@@ -77,13 +77,25 @@ trait CreatesWorkforceSchema
             $table->unique(['company_id', 'role_id']);
         });
 
+        Schema::create('job_positions', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('company_id')->constrained('companies');
+            $table->string('name');
+            $table->unsignedInteger('sort_order')->default(0);
+            $table->timestamps();
+        });
+
         Schema::create('employees', function (Blueprint $table) {
             $table->id();
             $table->foreignId('company_id')->constrained('companies');
             $table->string('full_name');
+            $table->string('dni')->nullable();
             $table->string('position')->nullable();
+            $table->unsignedBigInteger('job_position_id')->nullable();
             $table->decimal('hours', 5, 2)->nullable();
             $table->date('start_date')->nullable();
+            $table->date('end_date')->nullable();
+            $table->unsignedInteger('sort_order')->default(0);
             $table->unsignedBigInteger('user_id')->nullable();
             $table->timestamps();
             $table->softDeletes();
@@ -95,6 +107,29 @@ trait CreatesWorkforceSchema
             $table->foreignId('store_id')->constrained('stores')->cascadeOnDelete();
             $table->timestamps();
             $table->unique(['employee_id', 'store_id']);
+        });
+
+        Schema::create('employee_documents', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
+            $table->string('title')->nullable();
+            $table->string('type')->nullable();
+            $table->date('document_date')->nullable();
+            $table->string('file_path')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('payrolls', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
+            $table->string('file_name')->nullable();
+            $table->date('date')->nullable();
+            $table->unsignedTinyInteger('month')->nullable();
+            $table->unsignedSmallInteger('year')->nullable();
+            $table->timestamp('sent_at')->nullable();
+            $table->string('file_path')->nullable();
+            $table->timestamps();
+            $table->softDeletes();
         });
 
         Schema::create('workforce_devices', function (Blueprint $table) {
@@ -195,6 +230,13 @@ trait CreatesWorkforceSchema
             $table->boolean('is_absence_block')->default(true);
             $table->boolean('copy_allowed')->default(false);
             $table->string('default_coverage_mode', 16)->default('day');
+            $table->string('counter_group', 16)->default('neutral');
+            $table->string('coverage_hours_method', 32)->default('day');
+            $table->string('remuneration_treatment', 32)->default('unknown');
+            $table->boolean('accrues_vacation_rights')->default(false);
+            $table->boolean('employee_requestable')->default(false);
+            $table->string('review_status', 32)->default('ok');
+            $table->json('locked_flags')->nullable();
             $table->boolean('is_active')->default(true);
             $table->unsignedInteger('sort_order')->default(0);
             $table->timestamps();
@@ -205,10 +247,14 @@ trait CreatesWorkforceSchema
             $table->id();
             $table->unsignedBigInteger('absence_type_id');
             $table->unsignedBigInteger('company_id')->nullable();
+            $table->unsignedBigInteger('store_id')->nullable();
+            $table->unsignedBigInteger('contract_profile_id')->nullable();
             $table->date('valid_from')->nullable();
             $table->date('valid_to')->nullable();
             $table->json('flag_overrides')->nullable();
             $table->string('source_note')->nullable();
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->text('change_notes')->nullable();
             $table->timestamps();
         });
 
@@ -465,6 +511,60 @@ trait CreatesWorkforceSchema
             $table->text('change_notes')->nullable();
             $table->timestamps();
             $table->unique(['company_id', 'store_id', 'version'], 'wf_tc_config_version_unique');
+        });
+
+        Schema::create('workforce_contract_profiles', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('store_id')->nullable()->constrained('stores')->nullOnDelete();
+            $table->string('name');
+            $table->string('code', 64)->nullable();
+            $table->string('schedule_type', 32)->default('weekly_hours');
+            $table->decimal('weekly_hours', 5, 2)->nullable();
+            $table->json('weekly_distribution')->nullable();
+            $table->string('collective_agreement_ref')->nullable();
+            $table->text('notes')->nullable();
+            $table->boolean('is_active')->default(true);
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+            $table->softDeletes();
+        });
+
+        Schema::create('workforce_employee_contract_assignments', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
+            $table->foreignId('contract_profile_id')->constrained('workforce_contract_profiles')->cascadeOnDelete();
+            $table->string('assignment_kind', 20)->default('standard');
+            $table->uuid('change_group')->nullable();
+            $table->date('valid_from');
+            $table->date('valid_to')->nullable();
+            $table->decimal('weekly_hours_override', 5, 2)->nullable();
+            $table->text('notes')->nullable();
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('workforce_labor_policies', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('store_id')->nullable()->constrained('stores')->nullOnDelete();
+            $table->foreignId('contract_profile_id')->nullable()->constrained('workforce_contract_profiles')->nullOnDelete();
+            $table->unsignedInteger('version')->default(1);
+            $table->timestamp('effective_from');
+            $table->timestamp('effective_to')->nullable();
+            $table->boolean('is_active')->default(true);
+            $table->json('rules');
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->text('change_notes')->nullable();
+            $table->timestamps();
+            $table->unique(
+                ['company_id', 'store_id', 'contract_profile_id', 'version'],
+                'wf_labor_policies_version_unique'
+            );
         });
     }
 }

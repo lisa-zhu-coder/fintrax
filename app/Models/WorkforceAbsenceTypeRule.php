@@ -10,10 +10,14 @@ class WorkforceAbsenceTypeRule extends Model
     protected $fillable = [
         'absence_type_id',
         'company_id',
+        'store_id',
+        'contract_profile_id',
         'valid_from',
         'valid_to',
         'flag_overrides',
         'source_note',
+        'created_by',
+        'change_notes',
     ];
 
     protected $casts = [
@@ -30,5 +34,20 @@ class WorkforceAbsenceTypeRule extends Model
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
+    }
+
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class);
+    }
+
+    public function contractProfile(): BelongsTo
+    {
+        return $this->belongsTo(WorkforceContractProfile::class, 'contract_profile_id');
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
     }
 }

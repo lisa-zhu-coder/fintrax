@@ -139,14 +139,26 @@ class TimeControlRulesSettingsTest extends TestCase
     public function test_hr_tabs_order_and_multicompany_isolation(): void
     {
         $user = $this->makeUser($this->settingsEditor);
-        $this->actingAs($user);
-        session(['company_id' => $this->company->id]);
+        $this->actingAs($user)->withSession(['company_id' => $this->company->id])
+            ->get(route('settings.workforce.time-control'))
+            ->assertOk()
+            ->assertSee('Horarios y fichajes')
+            ->assertSee('Normativa y contratos')
+            ->assertSee('Control horario')
+            ->assertSee('Puestos de planificación')
+            ->assertSee('Tablets')
+            ->assertDontSee('Personal')
+            ->assertDontSee('Comunicaciones');
 
         $tabs = SettingsNavigation::tabsFor('hr')->pluck('label')->all();
         $this->assertSame('Control horario', $tabs[0] ?? null);
         $this->assertContains('Puestos de planificación', $tabs);
         $this->assertContains('Tablets', $tabs);
         $this->assertContains('Tipos de ausencia', $tabs);
+
+        $nav = SettingsNavigation::hrNavigation();
+        $this->assertSame(['schedules', 'policy'], collect($nav['categories'])->pluck('key')->all());
+        $this->assertSame('schedules', $nav['active_category']);
 
         $other = Company::create(['name' => 'Otra']);
         WorkforceTimeControlConfig::create([
@@ -173,20 +185,21 @@ class TimeControlRulesSettingsTest extends TestCase
     public function test_legacy_devices_and_roles_routes_still_work_with_settings_tabs(): void
     {
         $user = $this->makeUser($this->adminRole);
-        // roles table may need schedule roles schema — already in CreatesWorkforceSchema
 
         $this->withSession(['company_id' => $this->company->id])
             ->actingAs($user)
             ->get(route('workforce.admin.devices'))
             ->assertOk()
             ->assertSee('Tablets')
-            ->assertSee('Control horario'); // tab label in HR settings
+            ->assertSee('Control horario')
+            ->assertSee('Horarios y fichajes');
 
         $this->withSession(['company_id' => $this->company->id])
             ->actingAs($user)
             ->get(route('workforce.schedule-roles.index'))
             ->assertOk()
-            ->assertSee('Puestos de planificación');
+            ->assertSee('Puestos de planificación')
+            ->assertSee('Horarios y fichajes');
     }
 
     public function test_absence_types_settings_page(): void

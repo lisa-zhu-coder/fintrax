@@ -88,7 +88,7 @@ class PunchCorrectionAdminController extends Controller
                 'status' => $status,
             ],
             'canCorrect' => auth()->user()?->hasPermission('hr.workforce_punches.correct') ?? false,
-            'activeTab' => TimeControlNav::TAB_INCIDENTS,
+            'activeTab' => TimeControlNav::TAB_PENDIENTES,
         ]);
     }
 

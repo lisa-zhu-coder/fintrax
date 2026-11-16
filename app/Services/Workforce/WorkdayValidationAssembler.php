@@ -113,9 +113,8 @@ final class WorkdayValidationAssembler
                         continue;
                     }
                     foreach ($shift->slots as $slot) {
-                        $start = CarbonImmutable::parse($slot->starts_at);
-                        $end = CarbonImmutable::parse($slot->ends_at);
-                        if ($end->greaterThan($dayAnchor->startOfDay()) && $start->lessThan($dayAnchor->endOfDay()->addDay())) {
+                        $start = WorkforceDateTime::civil($slot->getRawOriginal('starts_at') ?? $slot->starts_at);
+                        if ($start && $start->toDateString() === $date) {
                             $dayEmployeeIds->push($shift->employee_id);
                         }
                     }
@@ -815,6 +814,8 @@ final class WorkdayValidationAssembler
      */
     private function normalizePlannedIntervals(array $intervals, string $tz): array
     {
+        $seen = [];
+
         return collect($intervals)->map(function ($i) use ($tz) {
             $start = WorkforceDateTime::civil($i['starts_at'] ?? null, $tz);
             $end = WorkforceDateTime::civil($i['ends_at'] ?? null, $tz);
@@ -827,7 +828,15 @@ final class WorkdayValidationAssembler
                 'crosses_midnight' => $start && $end && $start->toDateString() !== $end->toDateString(),
                 'label' => WorkforceDateTime::formatCivilInterval($start, $end, $tz),
             ]);
-        })->all();
+        })->filter(function (array $i) use (&$seen) {
+            $key = ($i['starts_at'] ?? '').'|'.($i['ends_at'] ?? '');
+            if ($key === '|' || isset($seen[$key])) {
+                return false;
+            }
+            $seen[$key] = true;
+
+            return true;
+        })->values()->all();
     }
 
     /**
@@ -898,22 +907,22 @@ final class WorkdayValidationAssembler
             return '—';
         }
 
-        $parts = collect($breaks)->map(function ($b) use ($tz) {
-            $mins = (int) ($b['minutes'] ?? $b['planned_break_minutes'] ?? 0);
-            if ($mins > 0 && empty($b['start'])) {
-                return $mins.' min';
+        $mins = collect($breaks)->sum(function ($b) use ($tz) {
+            if (isset($b['minutes']) || isset($b['planned_break_minutes'])) {
+                return (int) ($b['minutes'] ?? $b['planned_break_minutes'] ?? 0);
             }
-            $start = $b['start'] ?? null;
-            $end = $b['end'] ?? null;
-            if (! $start) {
-                return $mins > 0 ? $mins.' min' : null;
+            $start = WorkforceDateTime::instant($b['start'] ?? null)
+                ?? WorkforceDateTime::civil($b['start'] ?? null, $tz)?->utc();
+            $end = WorkforceDateTime::instant($b['end'] ?? null)
+                ?? WorkforceDateTime::civil($b['end'] ?? null, $tz)?->utc();
+            if ($start && $end && $end->greaterThan($start)) {
+                return (int) round($start->diffInSeconds($end) / 60);
             }
-            $src = $b['source'] ?? 'manual';
 
-            return WorkforceDateTime::formatLocalInterval($start, $end, $tz).' ('.$src.')';
-        })->filter();
+            return 0;
+        });
 
-        return $parts->isEmpty() ? '—' : $parts->implode(' · ');
+        return $mins > 0 ? $mins.' min' : '0 min';
     }
 
     /**

@@ -31,7 +31,7 @@
             </div>
         </div>
         @include('workforce.admin.time-control._tabs', [
-            'activeTab' => TimeControlNav::TAB_INCIDENTS,
+            'activeTab' => TimeControlNav::TAB_HISTORIAL,
             'tabContext' => $tabContext,
             'pendingIncidentsBadge' => $pendingCount ?? null,
         ])

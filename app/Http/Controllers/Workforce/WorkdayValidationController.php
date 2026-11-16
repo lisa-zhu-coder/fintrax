@@ -6,17 +6,21 @@ use App\Http\Controllers\Concerns\EnforcesStoreScope;
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Models\Store;
+use App\Models\WorkforceDailyLaborResult;
 use App\Models\WorkforceWorkdayValidation;
 use App\Models\WorkforcePunchCorrection;
 use App\Services\Workforce\SchedulePlanService;
+use App\Services\Workforce\TimeControlReviewInboxService;
 use App\Services\Workforce\WorkdayValidationAssembler;
 use App\Services\Workforce\WorkdayValidationService;
 use App\Support\Workforce\TimeControlNav;
 use App\Workforce\CorrectionStatus;
+use App\Workforce\DailyLaborResultStatus;
 use App\Workforce\ValidationStatus;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 class WorkdayValidationController extends Controller
@@ -27,6 +31,7 @@ class WorkdayValidationController extends Controller
         private readonly WorkdayValidationAssembler $assembler,
         private readonly WorkdayValidationService $validations,
         private readonly SchedulePlanService $plans,
+        private readonly TimeControlReviewInboxService $inbox,
     ) {
         $this->middleware('permission:hr.workforce_validations.view')->only(['index']);
         $this->middleware('permission:hr.workforce_validations.propose')->only(['propose', 'confirm']);
@@ -56,19 +61,25 @@ class WorkdayValidationController extends Controller
             $employeeId,
             $status ?: null,
         );
+        $payload = $this->attachDailyLaborSummaries($payload, (int) $store->company_id, (int) $store->id, $start, $end);
 
         $employees = Employee::query()
             ->whereHas('stores', fn ($q) => $q->where('stores.id', $store->id))
             ->orderBy('full_name')
             ->get(['id', 'full_name']);
 
-        $pendingCorrectionsCount = null;
-        if ($request->user()->hasPermission('hr.workforce_punches.view')) {
-            $pendingQ = WorkforcePunchCorrection::query()
-                ->where('status', CorrectionStatus::PENDING)
-                ->where('store_id', $store->id);
-            $pendingCorrectionsCount = $pendingQ->count();
+        $pendingCorrectionsCount = $this->inbox->pendingCount((int) $store->company_id, (int) $store->id);
+
+        $viewMode = $request->input('view', 'programados');
+        if (! in_array($viewMode, ['programados', 'ausencias'], true)) {
+            $viewMode = 'programados';
         }
+
+        $absencesRows = $this->buildAbsencesRows($payload);
+        $programadosCount = collect($payload['rows'] ?? [])->filter(function (array $row) {
+            return ($row['planned']['intervals'] ?? []) !== []
+                || ($row['punched']['intervals'] ?? []) !== [];
+        })->count();
 
         return view('workforce.admin.validations.index', [
             'store' => $store,
@@ -77,20 +88,132 @@ class WorkdayValidationController extends Controller
             'weekEnd' => $end,
             'prevWeek' => $start->subWeek()->toDateString(),
             'nextWeek' => $start->addWeek()->toDateString(),
+            'weekNumber' => (int) $start->isoWeek(),
             'payload' => $payload,
             'employees' => $employees,
             'employeeId' => $employeeId,
             'statusFilter' => $status,
             'statuses' => ValidationStatus::all(),
+            'viewMode' => $viewMode,
+            'absencesRows' => $absencesRows,
+            'programadosCount' => $programadosCount,
+            'ausenciasCount' => count($absencesRows),
             'canPropose' => $request->user()->hasPermission('hr.workforce_validations.propose'),
             'canReconcile' => $request->user()->hasPermission('hr.workforce_validations.reconcile'),
             'canReopen' => $request->user()->hasPermission('hr.workforce_validations.reopen'),
             'canCorrect' => $request->user()->hasPermission('hr.workforce_punches.correct'),
+            'canViewRecords' => $request->user()->hasPermission('hr.workforce_punches.view'),
+            'canExport' => $request->user()->hasPermission('hr.workforce_reports.export'),
             'pendingCorrectionsCount' => $pendingCorrectionsCount,
             'focusWorkdayId' => $request->filled('focus_workday') ? (int) $request->input('focus_workday') : null,
             'csrf' => csrf_token(),
-            'activeTab' => TimeControlNav::TAB_VALIDATION,
+            'activeTab' => TimeControlNav::TAB_JORNADA,
         ]);
+    }
+
+    /**
+     * Filas de ausencias programadas a partir del snapshot del assembler.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return list<array<string, mixed>>
+     */
+    private function buildAbsencesRows(array $payload): array
+    {
+        $out = [];
+        foreach ($payload['rows'] ?? [] as $row) {
+            foreach ($row['planned']['absences'] ?? [] as $abs) {
+                $coverage = $abs['coverage_mode'] ?? $abs['coverage'] ?? null;
+                $included = match ($coverage) {
+                    'included', 'day', 'half', 'hours' => 'included',
+                    'excluded', 'none' => 'excluded',
+                    default => 'neutral',
+                };
+                $duration = $abs['covered_minutes']
+                    ?? $abs['duration_minutes']
+                    ?? $abs['minutes']
+                    ?? null;
+                $period = $abs['period_label']
+                    ?? $abs['label']
+                    ?? (($abs['starts_on'] ?? $row['work_date']).(($abs['ends_on'] ?? null) && ($abs['ends_on'] !== ($abs['starts_on'] ?? null))
+                        ? ' → '.$abs['ends_on']
+                        : ''));
+
+                $out[] = [
+                    'employee_id' => $row['employee_id'],
+                    'employee_name' => $row['employee_name'],
+                    'work_date' => $row['work_date'],
+                    'type_name' => $abs['type_name'] ?? $abs['name'] ?? 'Ausencia',
+                    'period' => $period,
+                    'duration_label' => $duration !== null ? ((int) $duration).' min' : 'Según horario / regla',
+                    'coverage' => $included,
+                    'coverage_label' => match ($included) {
+                        'included' => 'Incluida en cobertura',
+                        'excluded' => 'No incluida',
+                        default => 'Neutra',
+                    },
+                    'status_label' => $abs['approval_status'] ?? $abs['status'] ?? 'Programada',
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Enriquece filas con resumen del motor diario (solo lectura; no recalcula).
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function attachDailyLaborSummaries(
+        array $payload,
+        int $companyId,
+        int $storeId,
+        CarbonImmutable $start,
+        CarbonImmutable $end,
+    ): array {
+        if (! Schema::hasTable('workforce_daily_labor_results')) {
+            return $payload;
+        }
+
+        $byKey = WorkforceDailyLaborResult::query()
+            ->where('company_id', $companyId)
+            ->where('store_id', $storeId)
+            ->where('is_current', true)
+            ->whereBetween('work_date', [$start->toDateString(), $end->toDateString()])
+            ->get()
+            ->keyBy(fn (WorkforceDailyLaborResult $r) => $r->employee_id.'|'.$r->work_date->toDateString());
+
+        $payload['rows'] = collect($payload['rows'] ?? [])->map(function (array $row) use ($byKey) {
+            /** @var WorkforceDailyLaborResult|null $result */
+            $result = $byKey->get($row['key'] ?? '');
+            if (! $result) {
+                $row['daily_labor'] = null;
+
+                return $row;
+            }
+
+            $row['daily_labor'] = [
+                'id' => (int) $result->id,
+                'status' => (string) $result->status,
+                'status_label' => DailyLaborResultStatus::label((string) $result->status),
+                'computable_seconds' => (int) $result->computable_seconds,
+                'computable_label' => WorkforceDailyLaborResult::formatSeconds((int) $result->computable_seconds),
+                'diff_vs_planned_seconds' => $result->diff_computable_vs_planned_seconds,
+                'diff_vs_planned_label' => WorkforceDailyLaborResult::formatSeconds(
+                    $result->diff_computable_vs_planned_seconds !== null
+                        ? (int) $result->diff_computable_vs_planned_seconds
+                        : null
+                ),
+                'is_definitive' => (string) $result->status === DailyLaborResultStatus::READY,
+                'review_reasons' => $result->review_reasons ?? [],
+                'show_url' => route('workforce.daily-labor.show', $result),
+            ];
+
+            return $row;
+        })->all();
+
+        return $payload;
     }
 
     public function propose(Request $request): JsonResponse

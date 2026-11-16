@@ -274,8 +274,6 @@ final class WorkdayShiftMatchingService
     ): array {
         $version->loadMissing(['shifts.slots', 'absences.type']);
         $day = $dayAnchor->toDateString();
-        $dayStart = $dayAnchor->startOfDay();
-        $dayEnd = $dayAnchor->endOfDay()->addDay(); // incluye cruce nocturno
 
         $intervals = [];
         $breaks = [];
@@ -287,7 +285,9 @@ final class WorkdayShiftMatchingService
             foreach ($shift->slots as $slot) {
                 $start = WorkforceDateTime::civil($slot->getRawOriginal('starts_at') ?? $slot->starts_at);
                 $end = WorkforceDateTime::civil($slot->getRawOriginal('ends_at') ?? $slot->ends_at);
-                if (! $start || ! $end || $end->lessThanOrEqualTo($dayStart) || $start->greaterThanOrEqualTo($dayEnd)) {
+                // Atribuir al día civil de inicio (incluye nocturnas 22:00→06:00 del día siguiente).
+                // Evita la ventana endOfDay()+1d que arrastraba turnos del día siguiente.
+                if (! $start || ! $end || $start->toDateString() !== $day) {
                     continue;
                 }
                 $slotsForDay[] = [
@@ -347,17 +347,14 @@ final class WorkdayShiftMatchingService
      */
     public function shiftsForEmployeeDay(Collection $shifts, int $employeeId, int $storeId, string $day): Collection
     {
-        $dayStart = CarbonImmutable::parse($day)->startOfDay();
-        $dayEnd = $dayStart->endOfDay()->addDay();
-
-        return $shifts->filter(function (WorkforceScheduleShift $shift) use ($employeeId, $storeId, $dayStart, $dayEnd) {
+        return $shifts->filter(function (WorkforceScheduleShift $shift) use ($employeeId, $storeId, $day) {
             if ((int) $shift->employee_id !== $employeeId || (int) $shift->store_id !== $storeId) {
                 return false;
             }
             foreach ($shift->slots as $slot) {
                 $start = WorkforceDateTime::civil($slot->getRawOriginal('starts_at') ?? $slot->starts_at);
                 $end = WorkforceDateTime::civil($slot->getRawOriginal('ends_at') ?? $slot->ends_at);
-                if ($start && $end && $end->greaterThan($dayStart) && $start->lessThan($dayEnd)) {
+                if ($start && $end && $start->toDateString() === $day) {
                     return true;
                 }
             }

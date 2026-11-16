@@ -294,6 +294,9 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
 
     // Workforce admin
     Route::get('/workforce/time-control', [\App\Http\Controllers\Workforce\TimeControlController::class, 'index'])->name('workforce.time-control');
+    Route::get('/workforce/time-control/pendientes', [\App\Http\Controllers\Workforce\TimeControlPendingController::class, 'index'])->name('workforce.time-control.pending');
+    Route::get('/workforce/time-control/empleados', [\App\Http\Controllers\Workforce\TimeControlEmployeesController::class, 'index'])->name('workforce.time-control.employees');
+    Route::get('/workforce/time-control/historial', [\App\Http\Controllers\Workforce\TimeControlHistoryController::class, 'index'])->name('workforce.time-control.history');
     Route::get('/workforce/workdays', [\App\Http\Controllers\Workforce\WorkdayAdminController::class, 'index'])->name('workforce.workdays.index');
     Route::get('/workforce/workdays/{workday}', [\App\Http\Controllers\Workforce\WorkdayAdminController::class, 'show'])->name('workforce.workdays.show');
     Route::get('/workforce/validations', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'index'])->name('workforce.validations.index');

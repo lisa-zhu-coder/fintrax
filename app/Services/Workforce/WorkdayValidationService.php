@@ -302,6 +302,16 @@ final class WorkdayValidationService
             $this->recordEvent($locked, $actor, $action, $before, $locked->toArray());
             $this->audit($locked, $actor, 'validation.reopened', $before, $locked->toArray());
 
+            // 4.4.2 — el resultado diario deja de ser vigente hasta un nuevo cálculo.
+            app(DailyLaborCalculationService::class)->markOutdated(
+                (int) $locked->company_id,
+                (int) $locked->store_id,
+                (int) $locked->employee_id,
+                CarbonImmutable::parse($locked->work_date)->toDateString(),
+                $actor,
+                'Validación reabierta: resultado diario marcado como desactualizado.',
+            );
+
             return $locked->fresh();
         });
     }
@@ -309,6 +319,17 @@ final class WorkdayValidationService
     public function onCorrectionApproved(WorkforceWorkday $workday, ?User $actor = null): void
     {
         $date = CarbonImmutable::parse($workday->opened_at, $workday->timezone ?: 'Europe/Madrid')->toDateString();
+
+        // 4.4.2 — cualquier corrección aprobada invalida el resultado diario vigente.
+        app(DailyLaborCalculationService::class)->markOutdated(
+            (int) $workday->company_id,
+            (int) $workday->store_id,
+            (int) $workday->employee_id,
+            $date,
+            $actor,
+            'Corrección de fichaje aprobada: resultado diario marcado como desactualizado.',
+        );
+
         $row = WorkforceWorkdayValidation::query()
             ->where('company_id', $workday->company_id)
             ->where('store_id', $workday->store_id)

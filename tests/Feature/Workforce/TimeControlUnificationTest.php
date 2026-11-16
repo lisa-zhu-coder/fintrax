@@ -78,7 +78,7 @@ class TimeControlUnificationTest extends TestCase
         $this->employee->stores()->attach($this->store->id);
     }
 
-    public function test_time_control_entry_defaults_to_validation_when_permitted(): void
+    public function test_time_control_entry_defaults_to_jornada_when_permitted(): void
     {
         $user = $this->makeUser($this->adminRole);
 
@@ -87,13 +87,26 @@ class TimeControlUnificationTest extends TestCase
             ->assertRedirect(route('workforce.validations.index', ['store_id' => $this->store->id]));
     }
 
-    public function test_time_control_entry_falls_back_to_records_without_validation_permission(): void
+    public function test_time_control_entry_falls_back_to_historial_without_validation_permission(): void
     {
         $user = $this->makeUser($this->viewerPunches);
 
         $this->actingAs($user)
             ->get(route('workforce.time-control', ['store_id' => $this->store->id]))
-            ->assertRedirect(route('workforce.workdays.index', ['store_id' => $this->store->id]));
+            ->assertRedirect(route('workforce.time-control.history', ['store_id' => $this->store->id]));
+    }
+
+    public function test_main_tabs_are_jornada_empleados_historial(): void
+    {
+        $user = $this->makeUser($this->adminRole);
+        $tabs = TimeControlNav::mainTabsFor($user);
+        $keys = array_column($tabs, 'key');
+
+        $this->assertSame([
+            TimeControlNav::TAB_JORNADA,
+            TimeControlNav::TAB_EMPLEADOS,
+            TimeControlNav::TAB_HISTORIAL,
+        ], $keys);
     }
 
     public function test_tabs_respect_permissions_and_do_not_grant_correct_or_validate(): void
@@ -102,9 +115,9 @@ class TimeControlUnificationTest extends TestCase
         $tabs = TimeControlNav::mainTabsFor($user);
         $keys = array_column($tabs, 'key');
 
-        $this->assertContains(TimeControlNav::TAB_RECORDS, $keys);
-        $this->assertContains(TimeControlNav::TAB_INCIDENTS, $keys);
-        $this->assertNotContains(TimeControlNav::TAB_VALIDATION, $keys);
+        $this->assertContains(TimeControlNav::TAB_HISTORIAL, $keys);
+        $this->assertNotContains(TimeControlNav::TAB_JORNADA, $keys);
+        $this->assertNotContains(TimeControlNav::TAB_EMPLEADOS, $keys);
         $this->assertFalse($user->hasPermission('hr.workforce_punches.correct'));
         $this->assertFalse($user->hasPermission('hr.workforce_validations.reconcile'));
     }
@@ -117,26 +130,45 @@ class TimeControlUnificationTest extends TestCase
             ->get(route('workforce.validations.index', ['store_id' => $this->store->id]))
             ->assertOk()
             ->assertSee('Control horario')
-            ->assertSee('Validación')
-            ->assertSee('Registros')
-            ->assertSee('Incidencias');
+            ->assertSee('Jornada')
+            ->assertSee('Empleados')
+            ->assertSee('Historial')
+            ->assertSee('Planificado')
+            ->assertSee('Fichado')
+            ->assertSee('Validado')
+            ->assertSee('Programados');
+
+        $this->actingAs($user)->withSession(['company_id' => $this->company->id])
+            ->get(route('workforce.time-control.employees', [
+                'store_id' => $this->store->id,
+                'employee_id' => $this->employee->id,
+            ]))
+            ->assertOk()
+            ->assertSee('Empleados')
+            ->assertSee('Buscar empleado');
 
         $this->actingAs($user)
-            ->get(route('workforce.workdays.index'))
+            ->get(route('workforce.time-control.history', ['store_id' => $this->store->id]))
             ->assertOk()
-            ->assertSee('Control horario')
-            ->assertSee('Registros');
+            ->assertSee('Historial');
+
+        $this->actingAs($user)
+            ->get(route('workforce.workdays.index', ['store_id' => $this->store->id, 'date_from' => '2026-11-09']))
+            ->assertRedirect();
 
         $this->actingAs($user)
             ->get(route('workforce.corrections.index'))
             ->assertOk()
-            ->assertSee('Control horario')
-            ->assertSee('Incidencias');
+            ->assertSee('Control horario');
+
+        $this->actingAs($user)
+            ->get(route('workforce.time-control.pending', ['store_id' => $this->store->id]))
+            ->assertRedirect();
     }
 
     public function test_tab_urls_preserve_store_and_employee_filters(): void
     {
-        $url = TimeControlNav::urlForTab(TimeControlNav::TAB_RECORDS, [
+        $url = TimeControlNav::urlForTab(TimeControlNav::TAB_HISTORIAL, [
             'store_id' => 7,
             'employee_id' => 3,
             'week' => '2026-11-03',
@@ -144,7 +176,31 @@ class TimeControlUnificationTest extends TestCase
 
         $this->assertStringContainsString('store_id=7', $url);
         $this->assertStringContainsString('employee_id=3', $url);
-        $this->assertStringContainsString('date_from=2026-11-03', $url);
+        $this->assertStringContainsString('week=2026-11-03', $url);
+
+        $employees = TimeControlNav::urlForTab(TimeControlNav::TAB_EMPLEADOS, [
+            'store_id' => 7,
+            'employee_id' => 3,
+            'week' => '2026-11-03',
+        ]);
+        $this->assertStringContainsString('empleados', $employees);
+        $this->assertStringContainsString('employee_id=3', $employees);
+
+        $records = TimeControlNav::urlForTab(TimeControlNav::TAB_RECORDS, [
+            'store_id' => 7,
+            'employee_id' => 3,
+            'week' => '2026-11-03',
+        ]);
+        $this->assertStringContainsString('date_from=2026-11-03', $records);
+    }
+
+    public function test_legacy_incidents_tab_alias_maps_to_historial(): void
+    {
+        $url = TimeControlNav::urlForTab('incidents', [
+            'store_id' => 7,
+            'week' => '2026-11-03',
+        ]);
+        $this->assertStringContainsString('historial', $url);
     }
 
     public function test_validation_to_correction_preserves_return_context_and_returns_after_approve(): void
@@ -220,8 +276,58 @@ class TimeControlUnificationTest extends TestCase
         $response = $this->actingAs($user)
             ->get(route('workforce.validations.index', ['store_id' => $this->store->id]));
 
-        $response->assertOk()->assertSee('Validación');
-        $this->assertStringNotContainsString(route('workforce.workdays.index'), $response->getContent());
+        $response->assertOk()->assertSee('Jornada')->assertSee('Planificado');
+        $this->assertStringNotContainsString('>Registros</a>', $response->getContent());
+    }
+
+    public function test_export_requires_permission_and_accepts_pdf_request(): void
+    {
+        $noExport = Role::create([
+            'key' => 'no_export',
+            'name' => 'Sin export',
+            'level' => 10,
+            'permissions' => [
+                'hr.workforce_validations.view' => true,
+                'hr.workforce_punches.view' => true,
+            ],
+        ]);
+        $user = $this->makeUser($noExport, 'noexport@tc.test');
+
+        $this->actingAs($user)
+            ->post(route('workforce.time-control.export'), [
+                'store_id' => $this->store->id,
+                'employee_ids' => [$this->employee->id],
+                'date_from' => '2026-11-03',
+                'date_to' => '2026-11-09',
+                'format' => 'pdf',
+            ])
+            ->assertForbidden();
+
+        $admin = $this->makeUser($this->adminRole, 'export@tc.test');
+        $opened = CarbonImmutable::parse('2026-11-05 09:00:00', 'Europe/Madrid');
+        $workday = WorkforceWorkday::create([
+            'company_id' => $this->company->id,
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'status' => WorkdayStatus::CLOSED,
+            'timezone' => 'Europe/Madrid',
+            'opened_at' => $opened,
+            'closed_at' => $opened->addHours(8),
+        ]);
+        $this->makeEvent($workday, PunchType::CLOCK_IN, $opened);
+        $this->makeEvent($workday, PunchType::CLOCK_OUT, $opened->addHours(8));
+
+        $response = $this->actingAs($admin)->post(route('workforce.time-control.export'), [
+            'store_id' => $this->store->id,
+            'employee_ids' => [$this->employee->id],
+            'date_from' => '2026-11-03',
+            'date_to' => '2026-11-09',
+            'format' => 'pdf',
+        ]);
+
+        $response->assertOk();
+        $this->assertStringContainsString('application/pdf', (string) $response->headers->get('Content-Type'));
+        $this->assertStringStartsWith('%PDF', $response->getContent());
     }
 
     private function makeUser(Role $role, string $email = 'admin-tc@test.com'): User

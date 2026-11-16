@@ -524,20 +524,28 @@ final class WorkdaySummaryService
     /**
      * @param  list<array{start: CarbonImmutable, end: ?CarbonImmutable}>  $breaks
      */
+    /**
+     * Etiqueta compacta para tablas: solo minutos totales.
+     * El desglose por franjas permanece en breaks[] para detalle/tooltip.
+     *
+     * @param  list<array{start: CarbonImmutable, end: ?CarbonImmutable}>  $breaks
+     */
     private function formatBreaksLabel(array $breaks): string
     {
         if ($breaks === []) {
             return '—';
         }
 
-        return collect($breaks)->map(function (array $b) {
-            $start = $b['start']->timezone('Europe/Madrid')->format('H:i');
-            if ($b['end'] === null) {
-                return 'Descanso sin finalizar (desde '.$start.')';
-            }
+        if ($this->hasOpenBreak($breaks)) {
+            $start = $breaks[array_key_last($breaks)]['start'] ?? null;
+            $from = $start ? $start->timezone('Europe/Madrid')->format('H:i') : '';
 
-            return $start.'–'.$b['end']->timezone('Europe/Madrid')->format('H:i');
-        })->implode(', ');
+            return $from !== '' ? 'Abierto (desde '.$from.')' : 'Abierto';
+        }
+
+        $mins = (int) round($this->computeBreakSeconds($breaks) / 60);
+
+        return $mins > 0 ? $mins.' min' : '0 min';
     }
 
     /**

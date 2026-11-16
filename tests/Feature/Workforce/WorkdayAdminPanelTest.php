@@ -12,7 +12,6 @@ use App\Models\WorkforceWorkday;
 use App\Workforce\PunchSyncStatus;
 use App\Workforce\PunchType;
 use App\Workforce\WorkdayStatus;
-use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -122,47 +121,52 @@ class WorkdayAdminPanelTest extends TestCase
         $this->get(route('workforce.workdays.index'))->assertRedirect(route('login'));
     }
 
-    public function test_admin_sees_only_current_company_workdays(): void
-    {
-        $admin = $this->makeUser($this->companyA->id, $this->adminRole->id);
-
-        session(['company_id' => $this->companyA->id]);
-
-        $response = $this->actingAs($admin)->get(route('workforce.workdays.index'));
-
-        $response->assertOk();
-        $response->assertSee('Empleado A1');
-        $response->assertSee('Empleado A2');
-        $response->assertDontSee('Empleado B');
-        $response->assertSee('Control horario');
-    }
-
-    public function test_admin_store_filter_is_applied(): void
+    public function test_workdays_index_redirects_to_jornada(): void
     {
         $admin = $this->makeUser($this->companyA->id, $this->adminRole->id);
         session(['company_id' => $this->companyA->id]);
 
-        $response = $this->actingAs($admin)->get(route('workforce.workdays.index', [
-            'store_id' => $this->storeA->id,
-        ]));
-
-        $response->assertOk();
-        $response->assertSee('Empleado A1');
-        $response->assertDontSee('Empleado A2');
+        $this->actingAs($admin)
+            ->get(route('workforce.workdays.index', [
+                'store_id' => $this->storeA->id,
+                'date_from' => '2026-11-05',
+            ]))
+            ->assertRedirect();
     }
 
-    public function test_manager_is_restricted_to_assigned_store(): void
+    public function test_admin_sees_only_current_company_workday_detail(): void
+    {
+        $admin = $this->makeUser($this->companyA->id, $this->adminRole->id);
+        session(['company_id' => $this->companyA->id]);
+
+        $own = WorkforceWorkday::query()->where('store_id', $this->storeA->id)->firstOrFail();
+        $foreignId = WorkforceWorkday::withoutGlobalScopes()
+            ->where('store_id', $this->storeB->id)
+            ->value('id');
+        $this->assertNotNull($foreignId);
+
+        $this->actingAs($admin)
+            ->get(route('workforce.workdays.show', $own))
+            ->assertOk()
+            ->assertSee('Empleado A1');
+
+        session(['company_id' => $this->companyA->id]);
+        $foreignResponse = $this->actingAs($admin)
+            ->get(route('workforce.workdays.show', $foreignId));
+        $this->assertTrue(in_array($foreignResponse->status(), [403, 404], true));
+    }
+
+    public function test_manager_is_restricted_to_assigned_store_detail(): void
     {
         $manager = $this->makeUser($this->companyA->id, $this->managerRole->id, $this->storeA->id);
         $manager->stores()->attach($this->storeA->id);
-
         session(['company_id' => $this->companyA->id]);
 
-        $response = $this->actingAs($manager)->get(route('workforce.workdays.index'));
+        $own = WorkforceWorkday::query()->where('store_id', $this->storeA->id)->firstOrFail();
+        $other = WorkforceWorkday::query()->where('store_id', $this->storeA2->id)->firstOrFail();
 
-        $response->assertOk();
-        $response->assertSee('Tienda A1');
-        $response->assertDontSee('Tienda A2');
+        $this->actingAs($manager)->get(route('workforce.workdays.show', $own))->assertOk();
+        $this->actingAs($manager)->get(route('workforce.workdays.show', $other))->assertForbidden();
     }
 
     public function test_workday_detail_is_read_only_and_authorized(): void
@@ -197,96 +201,7 @@ class WorkdayAdminPanelTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_indicators_respect_company_and_store_scope(): void
-    {
-        Carbon::setTestNow(CarbonImmutable::parse('2026-11-05 15:00:00', 'Europe/Madrid'));
-
-        $opened = CarbonImmutable::parse('2026-11-05 08:00:00', 'Europe/Madrid');
-
-        WorkforceWorkday::create([
-            'uuid' => (string) Str::uuid(),
-            'company_id' => $this->companyA->id,
-            'store_id' => $this->storeA->id,
-            'employee_id' => $this->employeeA->id,
-            'status' => WorkdayStatus::WORKING,
-            'opened_at' => $opened,
-            'closed_at' => null,
-            'timezone' => 'Europe/Madrid',
-        ]);
-
-        $onBreak = WorkforceWorkday::create([
-            'uuid' => (string) Str::uuid(),
-            'company_id' => $this->companyA->id,
-            'store_id' => $this->storeA2->id,
-            'employee_id' => $this->employeeA->id,
-            'status' => WorkdayStatus::ON_BREAK,
-            'opened_at' => $opened,
-            'closed_at' => null,
-            'timezone' => 'Europe/Madrid',
-        ]);
-
-        WorkforcePunchEvent::create([
-            'uuid' => (string) Str::uuid(),
-            'company_id' => $this->companyA->id,
-            'store_id' => $this->storeA2->id,
-            'employee_id' => $this->employeeA->id,
-            'workday_id' => $onBreak->id,
-            'type' => PunchType::CLOCK_IN,
-            'source' => 'offline',
-            'sync_status' => PunchSyncStatus::PENDING_REVIEW,
-            'idempotency_key' => (string) Str::uuid(),
-            'origin_recorded_at' => $opened,
-            'origin_timezone' => 'Europe/Madrid',
-            'server_received_at' => $opened,
-            'server_accepted_at' => null,
-            'clock_anomaly' => false,
-        ]);
-
-        // Empresa B: no debe contaminar indicadores de A
-        WorkforceWorkday::create([
-            'uuid' => (string) Str::uuid(),
-            'company_id' => $this->companyB->id,
-            'store_id' => $this->storeB->id,
-            'employee_id' => $this->employeeB->id,
-            'status' => WorkdayStatus::WORKING,
-            'opened_at' => $opened,
-            'closed_at' => null,
-            'timezone' => 'Europe/Madrid',
-        ]);
-
-        $admin = $this->makeUser($this->companyA->id, $this->adminRole->id);
-        session(['company_id' => $this->companyA->id]);
-
-        $response = $this->actingAs($admin)->get(route('workforce.workdays.index'));
-        $response->assertOk();
-        $response->assertSee('Trabajando ahora');
-        $response->assertSee('En descanso');
-        $response->assertSee('Jornadas completadas');
-        $response->assertSee('Incidencias pendientes');
-        $response->assertViewHas('indicators', function (array $indicators) {
-            return $indicators['working_now'] === 1
-                && $indicators['on_break'] === 1
-                && $indicators['completed_today'] === 1 // seed storeA closed 2026-11-05
-                && $indicators['pending_incidents'] === 1;
-        });
-
-        $manager = $this->makeUser($this->companyA->id, $this->managerRole->id, $this->storeA->id);
-        $manager->stores()->attach($this->storeA->id);
-
-        $managerResponse = $this->actingAs($manager)->get(route('workforce.workdays.index'));
-        $managerResponse->assertOk();
-        $managerResponse->assertViewHas('indicators', function (array $indicators) {
-            // Solo tienda A1: working_now=1, on_break=0, completed_today=1, pending=0
-            return $indicators['working_now'] === 1
-                && $indicators['on_break'] === 0
-                && $indicators['completed_today'] === 1
-                && $indicators['pending_incidents'] === 0;
-        });
-
-        Carbon::setTestNow();
-    }
-
-    public function test_incomplete_break_is_visible_in_list_and_detail(): void
+    public function test_incomplete_break_is_visible_in_detail(): void
     {
         $opened = CarbonImmutable::parse('2026-11-05 09:00:00', 'Europe/Madrid');
         $workday = WorkforceWorkday::create([
@@ -325,11 +240,9 @@ class WorkdayAdminPanelTest extends TestCase
         $admin = $this->makeUser($this->companyA->id, $this->adminRole->id);
         session(['company_id' => $this->companyA->id]);
 
-        $list = $this->actingAs($admin)->get(route('workforce.workdays.index'));
-        $list->assertOk();
-        $list->assertSee('Descanso sin finalizar');
-        $list->assertSee('provisional');
-        $list->assertSee('Incidencia');
+        $this->actingAs($admin)
+            ->get(route('workforce.workdays.index'))
+            ->assertRedirect();
 
         $detail = $this->actingAs($admin)->get(route('workforce.workdays.show', $workday));
         $detail->assertOk();

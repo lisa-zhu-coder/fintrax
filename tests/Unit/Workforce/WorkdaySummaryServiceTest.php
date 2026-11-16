@@ -76,7 +76,11 @@ class WorkdaySummaryServiceTest extends TestCase
         $this->assertSame('17:00', $summary['clock_out']->timezone('Europe/Madrid')->format('H:i'));
         $this->assertSame('7:30', $summary['worked_hours_label']);
         $this->assertFalse($summary['is_incomplete']);
-        $this->assertStringContainsString('12:00–12:30', $summary['breaks_label']);
+        // Etiqueta compacta en tablas; el intervalo queda en breaks[].
+        $this->assertSame('30 min', $summary['breaks_label']);
+        $this->assertCount(1, $summary['breaks']);
+        $this->assertSame('12:00', $summary['breaks'][0]['start']->timezone('Europe/Madrid')->format('H:i'));
+        $this->assertSame('12:30', $summary['breaks'][0]['end']->timezone('Europe/Madrid')->format('H:i'));
     }
 
     public function test_open_workday_is_incomplete_and_ignores_rejected_events(): void
@@ -123,7 +127,7 @@ class WorkdaySummaryServiceTest extends TestCase
         $this->assertTrue($summary['has_open_break']);
         $this->assertTrue($summary['is_incomplete']);
         $this->assertTrue($summary['is_provisional']);
-        $this->assertStringContainsString('Descanso sin finalizar', $summary['breaks_label']);
+        $this->assertSame('Abierto (desde 12:00)', $summary['breaks_label']);
         $this->assertStringNotContainsString('…', $summary['breaks_label']);
         $this->assertNotEmpty($summary['incidents']);
         $this->assertTrue(

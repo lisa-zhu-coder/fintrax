@@ -152,6 +152,429 @@ final class ScheduleCopyService
     }
 
     /**
+     * Copia o intercambia la planificación semanal (solo turnos) entre dos empleados del mismo borrador.
+     * Las ausencias nunca se transfieren.
+     *
+     * @return array{
+     *   ok: bool,
+     *   mode: string,
+     *   dry_run: bool,
+     *   source_shifts: int,
+     *   target_shifts: int,
+     *   source_absences: int,
+     *   target_absences: int,
+     *   conflicts: list<string>,
+     *   warnings: list<string>,
+     *   created_shift_ids: list<int>,
+     *   removed_shift_ids: list<int>,
+     *   reassignments: list<array{shift_id:int, from_employee_id:int, to_employee_id:int}>,
+     *   undo: array<string, mixed>
+     * }
+     */
+    public function transferEmployeeWeek(
+        WorkforceSchedulePlanVersion $draft,
+        int $fromEmployeeId,
+        int $toEmployeeId,
+        string $mode,
+        User $actor,
+        bool $dryRun = false,
+    ): array {
+        if (! $draft->isDraft()) {
+            throw ValidationException::withMessages(['version' => 'Solo se puede transferir en un borrador.']);
+        }
+        if (! in_array($mode, ['copy', 'swap'], true)) {
+            throw ValidationException::withMessages(['mode' => 'Modo no válido.']);
+        }
+        if ($fromEmployeeId === $toEmployeeId) {
+            throw ValidationException::withMessages(['employee' => 'Origen y destino deben ser distintos.']);
+        }
+
+        $draft->loadMissing(['plan', 'shifts.slots', 'absences.type']);
+        $storeId = (int) $draft->plan->store_id;
+
+        $this->conflicts->assertEmployeeAssignable($fromEmployeeId, $storeId);
+        $this->conflicts->assertEmployeeAssignable($toEmployeeId, $storeId);
+
+        $fromShifts = $draft->shifts->where('employee_id', $fromEmployeeId)->values();
+        $toShifts = $draft->shifts->where('employee_id', $toEmployeeId)->values();
+        $fromAbsences = $draft->absences->where('employee_id', $fromEmployeeId)->values();
+        $toAbsences = $draft->absences->where('employee_id', $toEmployeeId)->values();
+
+        $conflictsCopy = [];
+        $conflictsSwap = [];
+        $warnings = [];
+
+        if ($fromAbsences->isNotEmpty()) {
+            $warnings[] = 'Las ausencias de origen ('.$fromAbsences->count().') no se transfieren.';
+        }
+        if ($toAbsences->isNotEmpty()) {
+            $warnings[] = 'Las ausencias de destino ('.$toAbsences->count().') se mantienen intactas.';
+        }
+
+        if ($fromShifts->isEmpty()) {
+            $conflictsCopy[] = 'El empleado de origen no tiene turnos que copiar.';
+        }
+
+        // Turnos de origen vs ausencias del destino (afecta copiar e intercambiar).
+        foreach ($fromShifts as $shift) {
+            $slots = $this->shiftSlotsPayload($shift);
+            try {
+                $this->conflicts->assertNoAbsenceConflict($draft, $toEmployeeId, $slots);
+            } catch (ValidationException $e) {
+                $label = $this->shiftConflictLabel($shift, $toEmployeeId, $e);
+                $conflictsCopy[] = $label;
+                $conflictsSwap[] = $label;
+            }
+        }
+
+        // Turnos de destino vs ausencias del origen (solo intercambiar).
+        foreach ($toShifts as $shift) {
+            $slots = $this->shiftSlotsPayload($shift);
+            try {
+                $this->conflicts->assertNoAbsenceConflict($draft, $fromEmployeeId, $slots);
+            } catch (ValidationException $e) {
+                $conflictsSwap[] = $this->shiftConflictLabel($shift, $fromEmployeeId, $e);
+            }
+        }
+
+        $replaceCount = $toShifts->count();
+        if ($replaceCount > 0) {
+            $warnings[] = 'Al copiar se sustituirán '.$replaceCount.' turno(s) existentes del empleado destino. Se reemplaza su planificación actual; las ausencias se conservan.';
+        }
+
+        $conflicts = $mode === 'swap' ? $conflictsSwap : $conflictsCopy;
+
+        $resultBase = [
+            'ok' => $conflicts === [],
+            'mode' => $mode,
+            'dry_run' => $dryRun,
+            'source_shifts' => $fromShifts->count(),
+            'target_shifts' => $toShifts->count(),
+            'replace_target_shifts' => $replaceCount,
+            'source_absences' => $fromAbsences->count(),
+            'target_absences' => $toAbsences->count(),
+            'conflicts' => $conflicts,
+            'conflicts_copy' => $conflictsCopy,
+            'conflicts_swap' => $conflictsSwap,
+            'warnings' => $warnings,
+            'created_shift_ids' => [],
+            'removed_shift_ids' => [],
+            'reassignments' => [],
+            'undo' => [],
+        ];
+
+        if ($conflicts !== [] || $dryRun) {
+            return $resultBase;
+        }
+
+        return DB::transaction(function () use (
+            $draft,
+            $fromEmployeeId,
+            $toEmployeeId,
+            $mode,
+            $actor,
+            $fromShifts,
+            $toShifts,
+            $resultBase,
+            $storeId,
+        ) {
+            $createdIds = [];
+            $createdFingerprints = [];
+            $removedIds = [];
+            $reassignments = [];
+
+            if ($mode === 'swap') {
+                foreach ($fromShifts as $shift) {
+                    $shift->employee_id = $toEmployeeId;
+                    $shift->save();
+                    $reassignments[] = [
+                        'shift_id' => (int) $shift->id,
+                        'from_employee_id' => $fromEmployeeId,
+                        'to_employee_id' => $toEmployeeId,
+                        'fingerprint' => $this->shiftFingerprint($shift->fresh('slots')),
+                    ];
+                }
+                foreach ($toShifts as $shift) {
+                    $shift->employee_id = $fromEmployeeId;
+                    $shift->save();
+                    $reassignments[] = [
+                        'shift_id' => (int) $shift->id,
+                        'from_employee_id' => $toEmployeeId,
+                        'to_employee_id' => $fromEmployeeId,
+                        'fingerprint' => $this->shiftFingerprint($shift->fresh('slots')),
+                    ];
+                }
+            } else {
+                // Soft-delete: conserva IDs/uuid para restaurar sin romper referencias.
+                foreach ($toShifts as $shift) {
+                    $removedIds[] = (int) $shift->id;
+                    $shift->delete();
+                }
+
+                foreach ($fromShifts as $shift) {
+                    $payload = $this->shiftClonePayload($shift, $toEmployeeId);
+                    $created = $this->plans->createShift($draft, $payload, $actor);
+                    $createdIds[] = (int) $created->id;
+                    $createdFingerprints[(int) $created->id] = $this->shiftFingerprint($created);
+                }
+            }
+
+            WorkforceAuditLog::create([
+                'company_id' => $draft->plan->company_id,
+                'store_id' => $storeId,
+                'actor_user_id' => $actor->id,
+                'action' => 'schedule.employee_week_'.$mode,
+                'subject_type' => $draft::class,
+                'subject_id' => $draft->id,
+                'before' => [
+                    'from_employee_id' => $fromEmployeeId,
+                    'to_employee_id' => $toEmployeeId,
+                    'source_shift_ids' => $fromShifts->pluck('id')->all(),
+                    'target_shift_ids' => $toShifts->pluck('id')->all(),
+                ],
+                'after' => [
+                    'created_shift_ids' => $createdIds,
+                    'removed_shift_ids' => $removedIds,
+                    'reassignments' => $reassignments,
+                ],
+                'ip_address' => request()->ip(),
+                'user_agent' => request()->userAgent(),
+            ]);
+
+            return array_merge($resultBase, [
+                'created_shift_ids' => $createdIds,
+                'removed_shift_ids' => $removedIds,
+                'reassignments' => $reassignments,
+                'undo' => [
+                    'mode' => $mode,
+                    'plan_version_id' => (int) $draft->id,
+                    'from_employee_id' => $fromEmployeeId,
+                    'to_employee_id' => $toEmployeeId,
+                    'reassignments' => $reassignments,
+                    'created_shift_ids' => $createdIds,
+                    'created_fingerprints' => $createdFingerprints,
+                    'removed_shift_ids' => $removedIds,
+                ],
+            ]);
+        });
+    }
+
+    /**
+     * Deshace una transferencia entre empleados usando el payload undo del servidor.
+     * Bloquea la operación si detecta referencias rotas o turnos alterados después.
+     *
+     * @param  array<string, mixed>  $undo
+     * @return array{ok: bool, mode: string, message?: string, blockers?: list<string>}
+     */
+    public function undoEmployeeWeekTransfer(
+        WorkforceSchedulePlanVersion $draft,
+        array $undo,
+        User $actor,
+    ): array {
+        if (! $draft->isDraft()) {
+            throw ValidationException::withMessages([
+                'version' => 'Solo se puede deshacer en un borrador. La versión ya no es editable.',
+            ]);
+        }
+
+        $mode = (string) ($undo['mode'] ?? '');
+        if (! in_array($mode, ['copy', 'swap'], true)) {
+            throw ValidationException::withMessages(['undo' => 'No hay operación que deshacer.']);
+        }
+
+        if (isset($undo['plan_version_id']) && (int) $undo['plan_version_id'] !== (int) $draft->id) {
+            throw ValidationException::withMessages([
+                'undo' => 'No se puede deshacer: el borrador de planificación ha cambiado desde la transferencia.',
+            ]);
+        }
+
+        $blockers = $this->assertUndoIntegrity($draft, $undo, $mode);
+        if ($blockers !== []) {
+            throw ValidationException::withMessages([
+                'undo' => 'No se puede deshacer de forma segura: '.implode(' ', $blockers),
+            ]);
+        }
+
+        return DB::transaction(function () use ($draft, $undo, $mode, $actor) {
+            if ($mode === 'swap') {
+                foreach ($undo['reassignments'] ?? [] as $row) {
+                    $shift = $draft->shifts()->whereKey((int) ($row['shift_id'] ?? 0))->first();
+                    if (! $shift) {
+                        throw ValidationException::withMessages([
+                            'undo' => 'No se puede deshacer: falta el turno #'.((int) ($row['shift_id'] ?? 0)).'.',
+                        ]);
+                    }
+                    $shift->employee_id = (int) ($row['from_employee_id'] ?? $shift->employee_id);
+                    $shift->save();
+                }
+            } else {
+                foreach ($undo['created_shift_ids'] ?? [] as $id) {
+                    $shift = WorkforceScheduleShift::query()
+                        ->where('plan_version_id', $draft->id)
+                        ->whereKey((int) $id)
+                        ->first();
+                    if (! $shift) {
+                        throw ValidationException::withMessages([
+                            'undo' => 'No se puede deshacer: el turno copiado #'.((int) $id).' ya no existe o fue modificado.',
+                        ]);
+                    }
+                    // Soft-delete de las copias: no reescribe histórico publicado.
+                    $shift->delete();
+                }
+                foreach ($undo['removed_shift_ids'] ?? [] as $id) {
+                    $shift = WorkforceScheduleShift::withTrashed()
+                        ->where('plan_version_id', $draft->id)
+                        ->whereKey((int) $id)
+                        ->first();
+                    if (! $shift || ! $shift->trashed()) {
+                        throw ValidationException::withMessages([
+                            'undo' => 'No se puede deshacer: el turno original #'.((int) $id).' no está disponible para restaurar.',
+                        ]);
+                    }
+                    $shift->restore();
+                }
+            }
+
+            WorkforceAuditLog::create([
+                'company_id' => $draft->plan->company_id,
+                'store_id' => $draft->plan->store_id,
+                'actor_user_id' => $actor->id,
+                'action' => 'schedule.employee_week_undo',
+                'subject_type' => $draft::class,
+                'subject_id' => $draft->id,
+                'before' => $undo,
+                'after' => ['undone' => true, 'mode' => $mode],
+                'ip_address' => request()->ip(),
+                'user_agent' => request()->userAgent(),
+            ]);
+
+            return ['ok' => true, 'mode' => $mode];
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $undo
+     * @return list<string>
+     */
+    private function assertUndoIntegrity(
+        WorkforceSchedulePlanVersion $draft,
+        array $undo,
+        string $mode,
+    ): array {
+        $blockers = [];
+        $toEmployeeId = (int) ($undo['to_employee_id'] ?? 0);
+
+        if ($mode === 'swap') {
+            foreach ($undo['reassignments'] ?? [] as $row) {
+                $shiftId = (int) ($row['shift_id'] ?? 0);
+                $expectedEmployee = (int) ($row['to_employee_id'] ?? 0);
+                $shift = $draft->shifts()->whereKey($shiftId)->first();
+                if (! $shift) {
+                    $blockers[] = 'El turno #'.$shiftId.' ya no existe en este borrador.';
+                    continue;
+                }
+                if ((int) $shift->employee_id !== $expectedEmployee) {
+                    $blockers[] = 'El turno #'.$shiftId.' cambió de empleado después de la transferencia.';
+                }
+                $expectedFp = (string) ($row['fingerprint'] ?? '');
+                if ($expectedFp !== '' && $this->shiftFingerprint($shift->loadMissing('slots')) !== $expectedFp) {
+                    $blockers[] = 'El turno #'.$shiftId.' fue editado después de la transferencia.';
+                }
+            }
+
+            return $blockers;
+        }
+
+        $fingerprints = $undo['created_fingerprints'] ?? [];
+        foreach ($undo['created_shift_ids'] ?? [] as $id) {
+            $shiftId = (int) $id;
+            $shift = WorkforceScheduleShift::query()
+                ->where('plan_version_id', $draft->id)
+                ->whereKey($shiftId)
+                ->first();
+            if (! $shift) {
+                $blockers[] = 'El turno copiado #'.$shiftId.' ya no existe (eliminado o fuera de este borrador).';
+                continue;
+            }
+            if ($toEmployeeId > 0 && (int) $shift->employee_id !== $toEmployeeId) {
+                $blockers[] = 'El turno copiado #'.$shiftId.' ya no pertenece al empleado destino.';
+            }
+            $expectedFp = (string) ($fingerprints[$shiftId] ?? $fingerprints[(string) $shiftId] ?? '');
+            if ($expectedFp !== '' && $this->shiftFingerprint($shift->loadMissing('slots')) !== $expectedFp) {
+                $blockers[] = 'El turno copiado #'.$shiftId.' fue editado después de la copia.';
+            }
+        }
+
+        foreach ($undo['removed_shift_ids'] ?? [] as $id) {
+            $shiftId = (int) $id;
+            $shift = WorkforceScheduleShift::withTrashed()
+                ->where('plan_version_id', $draft->id)
+                ->whereKey($shiftId)
+                ->first();
+            if (! $shift) {
+                $blockers[] = 'El turno original #'.$shiftId.' se eliminó de forma irreversible; no se puede restaurar.';
+            } elseif (! $shift->trashed()) {
+                $blockers[] = 'El turno original #'.$shiftId.' ya no está en estado restaurable.';
+            } elseif ($toEmployeeId > 0 && (int) $shift->employee_id !== $toEmployeeId) {
+                $blockers[] = 'El turno original #'.$shiftId.' cambió de empleado y no se restaurará.';
+            }
+        }
+
+        return $blockers;
+    }
+
+    private function shiftFingerprint(WorkforceScheduleShift $shift): string
+    {
+        $slots = collect($this->shiftSlotsPayload($shift))
+            ->map(fn ($s) => ($s['starts_at'] ?? '').'>'.($s['ends_at'] ?? ''))
+            ->implode(',');
+
+        return hash('sha256', implode('|', [
+            (string) $shift->id,
+            (string) ($shift->employee_id ?? ''),
+            (string) ($shift->schedule_role_id ?? ''),
+            (string) ((int) $shift->planned_break_minutes),
+            $slots,
+        ]));
+    }
+
+    /**
+     * @return list<array{starts_at: string, ends_at: string}>
+     */
+    private function shiftSlotsPayload(WorkforceScheduleShift $shift): array
+    {
+        return $shift->slots->map(fn ($slot) => [
+            'starts_at' => CarbonImmutable::parse($slot->getRawOriginal('starts_at'), 'Europe/Madrid')->format('Y-m-d H:i:s'),
+            'ends_at' => CarbonImmutable::parse($slot->getRawOriginal('ends_at'), 'Europe/Madrid')->format('Y-m-d H:i:s'),
+        ])->values()->all();
+    }
+
+    /**
+     * @return array{employee_id: int, schedule_role_id: ?int, planned_break_minutes: int, notes: ?string, source_template_id: ?int, slots: list<array{starts_at: string, ends_at: string}>}
+     */
+    private function shiftClonePayload(WorkforceScheduleShift $shift, int $employeeId): array
+    {
+        return [
+            'employee_id' => $employeeId,
+            'schedule_role_id' => $shift->schedule_role_id,
+            'planned_break_minutes' => (int) $shift->planned_break_minutes,
+            'notes' => $shift->notes,
+            'source_template_id' => $shift->source_template_id,
+            'slots' => $this->shiftSlotsPayload($shift),
+        ];
+    }
+
+    private function shiftConflictLabel(WorkforceScheduleShift $shift, int $targetEmployeeId, ValidationException $e): string
+    {
+        $detail = collect($e->errors())->flatten()->filter()->first() ?: 'conflicto';
+        $day = $shift->slots->first()
+            ? CarbonImmutable::parse($shift->slots->first()->getRawOriginal('starts_at'), 'Europe/Madrid')->format('d/m/Y')
+            : '—';
+
+        return 'Empleado #'.$targetEmployeeId.' · '.$day.': '.$detail;
+    }
+
+    /**
      * Pega un bloque de turnos (payload del editor) en el borrador.
      *
      * @param  list<array{employee_id?: ?int, schedule_role_id?: ?int, planned_break_minutes?: int, notes?: ?string, slots: list<array{starts_at: string, ends_at: string}>}>  $items
@@ -164,7 +587,14 @@ final class ScheduleCopyService
 
         $created = [];
         $errors = [];
+        $seen = [];
         foreach ($items as $item) {
+            $dedupeKey = $this->pasteItemDedupeKey($item);
+            if (isset($seen[$dedupeKey])) {
+                continue;
+            }
+            $seen[$dedupeKey] = true;
+
             try {
                 if (! empty($item['absence_type_id'])) {
                     if (empty($item['employee_id'])) {
@@ -177,10 +607,69 @@ final class ScheduleCopyService
                 }
                 $created[] = $this->plans->createShift($draft, $item, $actor);
             } catch (ValidationException $e) {
-                $errors[] = $e->getMessage();
+                $detail = collect($e->errors())->flatten()->filter()->first()
+                    ?: 'No se pudo pegar en esta celda.';
+                $errors[] = $this->pasteItemLabel($item).': '.$detail;
             }
         }
 
-        return ['created' => count($created), 'errors' => $errors, 'shifts' => $created];
+        return [
+            'created' => count($created),
+            'errors' => $errors,
+            'shifts' => $created,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     */
+    private function pasteItemDedupeKey(array $item): string
+    {
+        if (! empty($item['absence_type_id'])) {
+            return implode('|', [
+                'absence',
+                (string) ($item['employee_id'] ?? ''),
+                (string) ($item['absence_type_id'] ?? ''),
+                (string) ($item['starts_on'] ?? ''),
+                (string) ($item['ends_on'] ?? $item['starts_on'] ?? ''),
+                (string) ($item['coverage_mode'] ?? 'day'),
+                (string) ($item['covered_minutes'] ?? ''),
+            ]);
+        }
+
+        $slots = collect($item['slots'] ?? [])
+            ->map(fn ($s) => ($s['starts_at'] ?? '').'>'.($s['ends_at'] ?? ''))
+            ->implode(',');
+
+        return implode('|', [
+            'shift',
+            (string) ($item['employee_id'] ?? ''),
+            (string) ($item['schedule_role_id'] ?? ''),
+            (string) ($item['planned_break_minutes'] ?? 0),
+            $slots,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     */
+    private function pasteItemLabel(array $item): string
+    {
+        if (! empty($item['absence_type_id'])) {
+            $day = (string) ($item['starts_on'] ?? '');
+
+            return 'Ausencia '.($day !== '' ? $day : 'sin fecha');
+        }
+
+        $first = $item['slots'][0]['starts_at'] ?? null;
+        if ($first) {
+            try {
+                return 'Turno '.CarbonImmutable::parse($first)->format('d/m/Y H:i');
+            } catch (\Throwable) {
+                // fallthrough
+            }
+        }
+
+        return 'Turno';
     }
 }

@@ -10,9 +10,12 @@
   let csrf = app.dataset.csrf;
   const planVersionId = app.dataset.planVersionId;
   const pasteUrl = app.dataset.pasteUrl;
+  const transferWeekUrl = app.dataset.transferWeekUrl;
+  const undoTransferWeekUrl = app.dataset.undoTransferWeekUrl;
   const bulkRoleUrl = app.dataset.bulkRoleUrl;
   const shiftStoreUrl = app.dataset.shiftStoreUrl;
   const absenceStoreUrl = app.dataset.absenceStoreUrl;
+  const viewMode = app.dataset.viewMode || 'week';
   const storeName = app.dataset.storeName || '';
 
   const drawer = document.getElementById('schedule-drawer');
@@ -21,17 +24,42 @@
   const formAbsence = document.getElementById('form-absence');
   const errBox = document.getElementById('drawer-errors');
 
+  const UNDO_KEY = 'wf_schedule_undo_' + planVersionId;
+  const REDO_KEY = 'wf_schedule_redo_' + planVersionId;
+  const TOAST_KEY = 'wf_schedule_toast_' + planVersionId;
+
+  function readStack(key) {
+    try {
+      const raw = sessionStorage.getItem(key);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function writeStack(key, value) {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(value || []));
+    } catch (_) {}
+  }
+
   const state = {
     selected: new Set(),
     clipboard: null,
-    undoStack: [],
-    redoStack: [],
+    undoStack: readStack(UNDO_KEY),
+    redoStack: readStack(REDO_KEY),
     selecting: false,
     didDragSelect: false,
     anchorCell: null,
     tab: 'shift',
     mode: 'create',
   };
+
+  function persistHistory() {
+    writeStack(UNDO_KEY, state.undoStack);
+    writeStack(REDO_KEY, state.redoStack);
+  }
 
   function isTypingTarget(el) {
     if (!el) return false;
@@ -768,33 +796,109 @@
     return items;
   }
 
-  async function pasteItems(items, offsetDays, remapEmployee) {
-    if (!items.length) return;
-    const payload = items.map((item) => {
-      const employeeId = remapEmployee === undefined ? item.employee_id : remapEmployee;
-      if (item.kind === 'absence') {
-        return {
-          employee_id: employeeId,
-          absence_type_id: item.absence_type_id,
-          starts_on: addDaysToDate(item.starts_on, offsetDays),
-          ends_on: addDaysToDate(item.ends_on || item.starts_on, offsetDays),
-          coverage_mode: item.coverage_mode || 'day',
-          covered_minutes: item.covered_minutes,
-          notes: item.notes || null,
-        };
-      }
-      const slots = item.slots.map((s) => ({
-        starts_at: addDaysToWallClock(s.starts_at, offsetDays),
-        ends_at: addDaysToWallClock(s.ends_at, offsetDays),
-      }));
+  function showToast(message, isError) {
+    let el = document.getElementById('schedule-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'schedule-toast';
+      el.className = 'fixed bottom-4 right-4 z-[80] max-w-sm rounded-xl px-4 py-3 text-sm shadow-lg';
+      document.body.appendChild(el);
+    }
+    el.textContent = message;
+    el.className = 'fixed bottom-4 right-4 z-[80] max-w-sm rounded-xl px-4 py-3 text-sm shadow-lg '
+      + (isError
+        ? 'bg-rose-600 text-white'
+        : 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900');
+    el.style.display = 'block';
+    clearTimeout(el._hideTimer);
+    el._hideTimer = setTimeout(() => { el.style.display = 'none'; }, isError ? 6000 : 3200);
+  }
+
+  try {
+    const pendingToast = sessionStorage.getItem(TOAST_KEY);
+    if (pendingToast) {
+      sessionStorage.removeItem(TOAST_KEY);
+      const parsed = JSON.parse(pendingToast);
+      if (parsed?.message) showToast(parsed.message, !!parsed.isError);
+    }
+  } catch (_) {}
+
+  function queueToast(message, isError) {
+    try {
+      sessionStorage.setItem(TOAST_KEY, JSON.stringify({ message, isError: !!isError }));
+    } catch (_) {}
+    showToast(message, isError);
+  }
+
+  function itemSourceDate(item) {
+    return item.source_date
+      || String(item.slots?.[0]?.starts_at || item.starts_on || '').slice(0, 10)
+      || '';
+  }
+
+  function buildPastePayloadItem(item, offsetDays, employeeId) {
+    if (item.kind === 'absence') {
       return {
         employee_id: employeeId,
-        schedule_role_id: item.schedule_role_id,
-        planned_break_minutes: item.planned_break_minutes || 0,
+        absence_type_id: item.absence_type_id,
+        starts_on: addDaysToDate(item.starts_on, offsetDays),
+        ends_on: addDaysToDate(item.ends_on || item.starts_on, offsetDays),
+        coverage_mode: item.coverage_mode || 'day',
+        covered_minutes: item.covered_minutes,
         notes: item.notes || null,
-        slots,
       };
+    }
+    return {
+      employee_id: employeeId,
+      schedule_role_id: item.schedule_role_id,
+      planned_break_minutes: item.planned_break_minutes || 0,
+      notes: item.notes || null,
+      slots: (item.slots || []).map((s) => ({
+        starts_at: addDaysToWallClock(s.starts_at, offsetDays),
+        ends_at: addDaysToWallClock(s.ends_at, offsetDays),
+      })),
+    };
+  }
+
+  function pastePayloadKey(built) {
+    if (built.absence_type_id) {
+      return ['a', built.employee_id, built.absence_type_id, built.starts_on, built.ends_on, built.coverage_mode, built.covered_minutes].join('|');
+    }
+    const slots = (built.slots || []).map((s) => s.starts_at + '>' + s.ends_at).join(',');
+    return ['s', built.employee_id, built.schedule_role_id, built.planned_break_minutes, slots].join('|');
+  }
+
+  function selectedTargetCells() {
+    const targets = [];
+    const seen = new Set();
+    document.querySelectorAll('.schedule-cell.selected').forEach((cell) => {
+      const key = cellKey(cell);
+      if (seen.has(key)) return;
+      seen.add(key);
+      targets.push(cell);
     });
+    return targets;
+  }
+
+  async function deleteCreatedQuietly(shiftIds, absenceIds) {
+    for (const id of shiftIds || []) {
+      await fetch('/workforce/schedules/shifts/' + id + '/delete', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: '{}',
+      });
+    }
+    for (const id of absenceIds || []) {
+      await fetch('/workforce/schedules/absences/' + id + '/delete', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: '{}',
+      });
+    }
+  }
+
+  async function sendPastePayload(payload, options = {}) {
+    if (!payload.length) return null;
     const res = await fetch(pasteUrl, {
       method: 'POST',
       headers: jsonHeaders(),
@@ -803,13 +907,208 @@
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       alert(data.message || 'No se pudo pegar el bloque.');
-      return;
+      return null;
     }
-    if (data.errors?.length && !data.created) {
-      alert(data.errors.join('\n'));
-      return;
+
+    const createdCount = Number(data.created || 0);
+    const errors = Array.isArray(data.errors) ? data.errors : [];
+    if (createdCount === 0 && errors.length) {
+      alert(errors.join('\n'));
+      return data;
     }
+
+    const createdRows = Array.isArray(data.shifts) ? data.shifts : [];
+    const shiftIds = createdRows
+      .filter((row) => row && row.id && !row.absence_type_id)
+      .map((row) => Number(row.id));
+    const absenceIds = createdRows
+      .filter((row) => row && row.id && row.absence_type_id)
+      .map((row) => Number(row.id));
+
+    if (!options.skipUndo) {
+      state.undoStack.push({
+        type: 'paste',
+        payload,
+        shiftIds,
+        absenceIds,
+      });
+      state.redoStack = [];
+      persistHistory();
+    }
+
+    if (options.cutShiftIds?.length) {
+      await deleteCreatedQuietly(options.cutShiftIds, []);
+    }
+
+    if (!options.silentToast) {
+      if (createdCount > 0) {
+        const perTarget = Math.max(1, Number(options.itemsPerTarget || 1));
+        const cellsOk = options.targetCount
+          ? Math.min(Number(options.targetCount), Math.floor(createdCount / perTarget) || createdCount)
+          : createdCount;
+        const noun = cellsOk === 1 ? 'celda' : 'celdas';
+        let msg = 'Turno pegado en ' + cellsOk + ' ' + noun;
+        if (errors.length) {
+          msg += ' · ' + errors.length + ' omitida' + (errors.length === 1 ? '' : 's');
+        }
+        queueToast(msg, false);
+      } else if (errors.length) {
+        queueToast(errors.slice(0, 4).join(' · ') + (errors.length > 4 ? '…' : ''), true);
+      }
+    }
+
     refreshCalendarPage();
+    return data;
+  }
+
+  async function pasteClipboard() {
+    const clip = state.clipboard;
+    if (!clip?.items?.length) return;
+
+    const targets = selectedTargetCells();
+    if (!targets.length) {
+      showToast('Selecciona al menos una celda de destino.', true);
+      return;
+    }
+
+    const originDates = clip.items.map(itemSourceDate).filter(Boolean).sort();
+    if (!originDates.length) return;
+    const earliest = originDates[0];
+
+    const hasAbsence = clip.items.some((item) => item.kind === 'absence');
+    if (hasAbsence && targets.some((cell) => !cell.dataset.employeeId)) {
+      alert('Las ausencias solo se pegan en la fila de una empleada.');
+      return;
+    }
+
+    const payload = [];
+    const seenPayload = new Set();
+
+    if (targets.length === 1) {
+      const target = targets[0];
+      const offset = daysBetweenDates(earliest, target.dataset.date);
+      const sameEmployee = new Set(clip.items.map((item) => String(item.employee_id ?? ''))).size === 1;
+      const remapEmployee = sameEmployee
+        ? (target.dataset.employeeId ? Number(target.dataset.employeeId) : null)
+        : undefined;
+
+      if (hasAbsence && remapEmployee === null) {
+        alert('Las ausencias solo se pegan en la fila de una empleada.');
+        return;
+      }
+
+      clip.items.forEach((item) => {
+        const employeeId = remapEmployee === undefined ? item.employee_id : remapEmployee;
+        const built = buildPastePayloadItem(item, offset, employeeId);
+        const key = pastePayloadKey(built);
+        if (seenPayload.has(key)) return;
+        seenPayload.add(key);
+        payload.push(built);
+      });
+    } else {
+      // Pegado múltiple: estampar el contenido del portapapeles en cada celda seleccionada.
+      targets.forEach((cell) => {
+        const offset = daysBetweenDates(earliest, cell.dataset.date);
+        const employeeId = cell.dataset.employeeId ? Number(cell.dataset.employeeId) : null;
+        clip.items.forEach((item) => {
+          const built = buildPastePayloadItem(item, offset, employeeId);
+          const key = pastePayloadKey(built);
+          if (seenPayload.has(key)) return;
+          seenPayload.add(key);
+          payload.push(built);
+        });
+      });
+    }
+
+    const cutShiftIds = clip.mode === 'cut'
+      ? clip.items.map((item) => item._shiftId).filter((id) => Number.isFinite(id) && id > 0)
+      : [];
+
+    const data = await sendPastePayload(payload, {
+      cutShiftIds,
+      targetCount: targets.length,
+      itemsPerTarget: clip.items.length,
+    });
+    if (data && clip.mode === 'cut' && Number(data.created || 0) > 0) {
+      state.clipboard = { mode: 'copy', items: clip.items };
+    }
+  }
+
+  async function undoLastAction() {
+    const entry = state.undoStack.pop();
+    if (!entry) return;
+    persistHistory();
+    if (entry.type === 'paste') {
+      await deleteCreatedQuietly(entry.shiftIds || [], entry.absenceIds || []);
+      state.redoStack.push(entry);
+      persistHistory();
+      queueToast('Pegado deshecho');
+      refreshCalendarPage();
+      return;
+    }
+    if (entry.type === 'row_transfer' && entry.undo) {
+      const res = await fetch(undoTransferWeekUrl, {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ plan_version_id: Number(planVersionId), undo: entry.undo }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        state.undoStack.push(entry);
+        persistHistory();
+        alert(data.message || 'No se puede deshacer de forma segura: la planificación cambió después de la transferencia.');
+        return;
+      }
+      state.redoStack.push(entry);
+      persistHistory();
+      queueToast('Transferencia deshecha');
+      refreshCalendarPage();
+    }
+  }
+
+  async function redoLastAction() {
+    const entry = state.redoStack.pop();
+    if (!entry) return;
+    persistHistory();
+    if (entry.type === 'paste' && entry.payload?.length) {
+      const data = await sendPastePayload(entry.payload, { skipUndo: true, silentToast: true });
+      if (data && Number(data.created || 0) > 0) {
+        const createdRows = Array.isArray(data.shifts) ? data.shifts : [];
+        entry.shiftIds = createdRows
+          .filter((row) => row && row.id && !row.absence_type_id)
+          .map((row) => Number(row.id));
+        entry.absenceIds = createdRows
+          .filter((row) => row && row.id && row.absence_type_id)
+          .map((row) => Number(row.id));
+        state.undoStack.push(entry);
+        persistHistory();
+        queueToast('Pegado rehecho');
+      }
+      return;
+    }
+    if (entry.type === 'row_transfer' && entry.fromId && entry.toId && entry.mode) {
+      const res = await fetch(transferWeekUrl, {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({
+          plan_version_id: Number(planVersionId),
+          from_employee_id: entry.fromId,
+          to_employee_id: entry.toId,
+          mode: entry.mode,
+          dry_run: false,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        alert((data.conflicts || []).join('\n') || 'No se pudo rehacer la transferencia.');
+        return;
+      }
+      entry.undo = data.undo || null;
+      state.undoStack.push(entry);
+      persistHistory();
+      queueToast('Transferencia rehecha');
+      refreshCalendarPage();
+    }
   }
 
   async function deleteSelectedShifts() {
@@ -854,25 +1153,7 @@
     }
     if (meta && key === 'v') {
       e.preventDefault();
-      const clip = state.clipboard;
-      if (!clip?.items?.length) return;
-      const target = (state.anchorCell && state.anchorCell.classList.contains('selected'))
-        ? state.anchorCell
-        : document.querySelector('.schedule-cell.selected');
-      const originDates = clip.items
-        .map((item) => item.source_date || String(item.slots?.[0]?.starts_at || '').slice(0, 10))
-        .filter(Boolean)
-        .sort();
-      const offset = target && originDates.length ? daysBetweenDates(originDates[0], target.dataset.date) : 0;
-      const sameEmployee = new Set(clip.items.map((item) => String(item.employee_id ?? ''))).size === 1;
-      const remapEmployee = sameEmployee && target
-        ? (target.dataset.employeeId ? Number(target.dataset.employeeId) : null)
-        : undefined;
-      if (clip.items.some((item) => item.kind === 'absence') && remapEmployee === null) {
-        alert('Las ausencias solo se pegan en la fila de una empleada.');
-        return;
-      }
-      pasteItems(clip.items, offset, remapEmployee);
+      pasteClipboard();
     }
     if (key === 'delete' || key === 'backspace') {
       e.preventDefault();
@@ -880,24 +1161,37 @@
     }
     if (meta && key === 'z' && !e.shiftKey) {
       e.preventDefault();
-      if (state.undoStack.length) state.redoStack.push(state.undoStack.pop());
+      undoLastAction();
+    }
+    if (meta && (key === 'y' || (key === 'z' && e.shiftKey))) {
+      e.preventDefault();
+      redoLastAction();
     }
   });
 
-  // DnD
+  // DnD turnos individuales
   let dragShiftId = null;
+  let rowDrag = null;
   document.querySelectorAll('.schedule-shift[draggable="true"]').forEach((el) => {
     el.addEventListener('dragstart', (e) => {
+      if (rowDrag) return;
       dragShiftId = el.dataset.shiftId;
       e.dataTransfer.setData('text/plain', dragShiftId);
+      e.dataTransfer.setData('application/x-fintrax-shift', dragShiftId);
     });
   });
   document.querySelectorAll('.schedule-cell').forEach((cell) => {
-    cell.addEventListener('dragover', (e) => e.preventDefault());
-    cell.addEventListener('drop', async (e) => {
+    cell.addEventListener('dragover', (e) => {
+      if (rowDrag) return;
       e.preventDefault();
-      const id = e.dataTransfer.getData('text/plain') || dragShiftId;
-      if (!id) return;
+    });
+    cell.addEventListener('drop', async (e) => {
+      if (e.dataTransfer.getData('application/x-fintrax-employee-week') || rowDrag) return;
+      e.preventDefault();
+      const id = e.dataTransfer.getData('application/x-fintrax-shift')
+        || e.dataTransfer.getData('text/plain')
+        || dragShiftId;
+      if (!id || String(id).startsWith('emp:')) return;
       const block = document.querySelector('.schedule-shift[data-shift-id="' + id + '"]');
       if (!block) return;
       const start = new Date(block.dataset.startsAt);
@@ -944,6 +1238,338 @@
     });
     if (res.ok) refreshCalendarPage();
   });
+
+  // —— Arrastre de planificación semanal entre empleados ——
+  const transferModal = document.getElementById('modal-row-transfer');
+  const transferSummary = document.getElementById('row-transfer-summary');
+  const transferReplace = document.getElementById('row-transfer-replace');
+  const transferWarnings = document.getElementById('row-transfer-warnings');
+  const transferConflicts = document.getElementById('row-transfer-conflicts');
+  const pickModal = document.getElementById('modal-row-pick-employee');
+  const pickSearch = document.getElementById('row-pick-search');
+  const pickList = document.getElementById('row-pick-list');
+  const pickFromLabel = document.getElementById('row-pick-from-label');
+  const contextMenu = document.getElementById('row-transfer-context');
+  let pendingTransfer = null;
+  let pickFromId = null;
+  let ghostEl = null;
+
+  function clearRowDragHighlights() {
+    document.querySelectorAll('.schedule-employee-row.row-drag-source, .schedule-employee-row.row-drag-target')
+      .forEach((row) => row.classList.remove('row-drag-source', 'row-drag-target'));
+  }
+
+  function removeGhost() {
+    if (ghostEl) {
+      ghostEl.remove();
+      ghostEl = null;
+    }
+  }
+
+  function employeeOptions(excludeId) {
+    return [...document.querySelectorAll('.schedule-employee-row[data-employee-id]')]
+      .map((row) => ({
+        id: String(row.dataset.employeeId || ''),
+        name: String(row.dataset.employeeName || ''),
+      }))
+      .filter((e) => e.id && e.id !== String(excludeId || ''));
+  }
+
+  function rowStats(employeeId) {
+    const row = document.querySelector('.schedule-employee-row[data-employee-id="' + employeeId + '"]');
+    if (!row) return { shifts: 0, absences: 0, name: '' };
+    return {
+      name: row.dataset.employeeName || '',
+      shifts: row.querySelectorAll('.schedule-shift').length,
+      absences: row.querySelectorAll('.schedule-absence').length,
+    };
+  }
+
+  function fillTransferModal(fromId, toId, preview) {
+    const from = rowStats(fromId);
+    const to = rowStats(toId);
+    pendingTransfer = { fromId: Number(fromId), toId: Number(toId) };
+    if (transferSummary) {
+      transferSummary.textContent = 'De «' + from.name + '» (' + from.shifts + ' turnos) a «' + to.name + '» (' + to.shifts + ' turnos).';
+    }
+
+    const replaceCount = Number(preview?.replace_target_shifts ?? to.shifts ?? 0);
+    if (transferReplace) {
+      if (replaceCount > 0) {
+        transferReplace.textContent = 'Copiar horarios sustituirá '
+          + replaceCount + ' turno' + (replaceCount === 1 ? '' : 's')
+          + ' existente' + (replaceCount === 1 ? '' : 's')
+          + ' de «' + to.name + '». Las ausencias no se modifican.';
+        transferReplace.classList.remove('hidden');
+      } else {
+        transferReplace.textContent = '';
+        transferReplace.classList.add('hidden');
+      }
+    }
+
+    const warnings = Array.isArray(preview?.warnings) ? preview.warnings.slice() : [];
+    if (from.absences > 0) {
+      warnings.unshift('Ausencias de origen excluidas: ' + from.absences + '.');
+    }
+    if (to.absences > 0) {
+      warnings.push('Ausencias de destino se conservan: ' + to.absences + '.');
+    }
+    // Evitar duplicar el aviso de sustitución (ya está en el banner dedicado).
+    const filteredWarnings = warnings.filter((w) => !String(w).includes('sustituirán'));
+    if (transferWarnings) {
+      transferWarnings.innerHTML = '';
+      if (filteredWarnings.length) {
+        filteredWarnings.forEach((w) => {
+          const p = document.createElement('div');
+          p.textContent = w;
+          transferWarnings.appendChild(p);
+        });
+        transferWarnings.classList.remove('hidden');
+      } else {
+        transferWarnings.classList.add('hidden');
+      }
+    }
+    const conflictsCopy = Array.isArray(preview?.conflicts_copy) ? preview.conflicts_copy : (preview?.conflicts || []);
+    const conflictsSwap = Array.isArray(preview?.conflicts_swap) ? preview.conflicts_swap : (preview?.conflicts || []);
+    const allConflicts = [...new Set([].concat(conflictsCopy, conflictsSwap))];
+    if (transferConflicts) {
+      transferConflicts.innerHTML = '';
+      if (allConflicts.length) {
+        allConflicts.forEach((c) => {
+          const p = document.createElement('div');
+          p.textContent = c;
+          transferConflicts.appendChild(p);
+        });
+        transferConflicts.classList.remove('hidden');
+      } else {
+        transferConflicts.classList.add('hidden');
+      }
+    }
+    const swapBtn = document.getElementById('row-transfer-swap');
+    const copyBtn = document.getElementById('row-transfer-copy');
+    if (swapBtn) swapBtn.disabled = conflictsSwap.length > 0;
+    if (copyBtn) {
+      copyBtn.disabled = conflictsCopy.length > 0;
+      copyBtn.textContent = replaceCount > 0
+        ? 'Copiar y sustituir (' + replaceCount + ')'
+        : 'Copiar horarios';
+    }
+  }
+
+  async function openTransferModal(fromId, toId) {
+    if (!transferWeekUrl || !transferModal) return;
+    if (String(fromId) === String(toId)) return;
+    const res = await fetch(transferWeekUrl, {
+      method: 'POST',
+      headers: jsonHeaders(),
+      body: JSON.stringify({
+        plan_version_id: Number(planVersionId),
+        from_employee_id: Number(fromId),
+        to_employee_id: Number(toId),
+        mode: 'copy',
+        dry_run: true,
+      }),
+    });
+    const preview = await res.json().catch(() => ({}));
+    fillTransferModal(fromId, toId, preview);
+    if (typeof transferModal.showModal === 'function') transferModal.showModal();
+  }
+
+  function renderPickList(filterText) {
+    if (!pickList) return;
+    const q = String(filterText || '').trim().toLowerCase();
+    const options = employeeOptions(pickFromId)
+      .filter((e) => !q || e.name.toLowerCase().includes(q) || e.id.includes(q));
+    pickList.innerHTML = '';
+    if (!options.length) {
+      const empty = document.createElement('div');
+      empty.className = 'px-3 py-3 text-sm text-slate-500';
+      empty.textContent = 'Sin coincidencias.';
+      pickList.appendChild(empty);
+      return;
+    }
+    options.forEach((emp) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'block w-full px-3 py-2.5 text-left text-sm hover:bg-brand-50 dark:hover:bg-brand-900/30';
+      btn.innerHTML = '<div class="font-medium text-slate-900 dark:text-slate-100"></div>'
+        + '<div class="text-[11px] text-slate-500"></div>';
+      btn.querySelector('div').textContent = emp.name;
+      btn.querySelectorAll('div')[1].textContent = rowStats(emp.id).shifts + ' turnos en la semana';
+      btn.addEventListener('click', () => {
+        pickModal?.close();
+        openTransferModal(pickFromId, emp.id);
+      });
+      pickList.appendChild(btn);
+    });
+  }
+
+  function openEmployeePicker(fromId) {
+    pickFromId = fromId;
+    const from = rowStats(fromId);
+    if (pickFromLabel) {
+      pickFromLabel.textContent = 'Origen: ' + (from.name || ('#' + fromId));
+    }
+    if (pickSearch) pickSearch.value = '';
+    renderPickList('');
+    if (typeof pickModal?.showModal === 'function') pickModal.showModal();
+    setTimeout(() => pickSearch?.focus(), 30);
+  }
+
+  async function confirmTransfer(mode) {
+    if (!pendingTransfer || !transferWeekUrl) return;
+    if (mode === 'copy') {
+      const replaceCount = Number(transferReplace && !transferReplace.classList.contains('hidden')
+        ? (transferReplace.textContent.match(/(\d+)/) || [])[1]
+        : 0);
+      // Confirmación extra solo si hay sustitución (el banner ya avisa).
+      if (replaceCount > 0 && !confirm(
+        'Vas a sustituir ' + replaceCount + ' turno(s) del empleado destino. ¿Continuar con la copia?'
+      )) {
+        return;
+      }
+    }
+    const res = await fetch(transferWeekUrl, {
+      method: 'POST',
+      headers: jsonHeaders(),
+      body: JSON.stringify({
+        plan_version_id: Number(planVersionId),
+        from_employee_id: pendingTransfer.fromId,
+        to_employee_id: pendingTransfer.toId,
+        mode,
+        dry_run: false,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      fillTransferModal(pendingTransfer.fromId, pendingTransfer.toId, data);
+      alert((data.conflicts || []).join('\n') || data.message || 'No se pudo aplicar la transferencia.');
+      return;
+    }
+    state.undoStack.push({
+      type: 'row_transfer',
+      mode,
+      fromId: pendingTransfer.fromId,
+      toId: pendingTransfer.toId,
+      undo: data.undo || null,
+    });
+    state.redoStack = [];
+    persistHistory();
+    transferModal?.close();
+    queueToast(mode === 'swap' ? 'Horarios intercambiados' : 'Horarios copiados');
+    refreshCalendarPage();
+  }
+
+  document.getElementById('row-transfer-cancel')?.addEventListener('click', () => transferModal?.close());
+  document.getElementById('row-transfer-swap')?.addEventListener('click', () => confirmTransfer('swap'));
+  document.getElementById('row-transfer-copy')?.addEventListener('click', () => confirmTransfer('copy'));
+  document.getElementById('row-pick-cancel')?.addEventListener('click', () => pickModal?.close());
+  pickSearch?.addEventListener('input', () => renderPickList(pickSearch.value));
+
+  if (viewMode === 'week' && transferWeekUrl) {
+    document.querySelectorAll('.schedule-row-handle').forEach((handle) => {
+      handle.addEventListener('dragstart', (e) => {
+        const fromId = handle.dataset.employeeId;
+        const fromName = handle.dataset.employeeName || '';
+        rowDrag = { fromId, fromName };
+        dragShiftId = null;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('application/x-fintrax-employee-week', String(fromId));
+        e.dataTransfer.setData('text/plain', 'emp:' + fromId);
+        const row = handle.closest('.schedule-employee-row');
+        row?.classList.add('row-drag-source');
+        ghostEl = document.createElement('div');
+        ghostEl.className = 'schedule-row-ghost';
+        ghostEl.textContent = 'Semana de ' + fromName;
+        document.body.appendChild(ghostEl);
+        try {
+          e.dataTransfer.setDragImage(ghostEl, 20, 12);
+        } catch (_) {}
+      });
+      handle.addEventListener('dragend', () => {
+        rowDrag = null;
+        clearRowDragHighlights();
+        removeGhost();
+      });
+
+      // Pulsación larga / tap en el asa: selector visual (alternativa táctil).
+      let pressTimer = null;
+      const clearPress = () => {
+        if (pressTimer) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+      };
+      handle.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        clearPress();
+        pressTimer = setTimeout(() => {
+          pressTimer = null;
+          openEmployeePicker(handle.dataset.employeeId);
+        }, 450);
+      });
+      handle.addEventListener('pointerup', clearPress);
+      handle.addEventListener('pointerleave', clearPress);
+      handle.addEventListener('pointercancel', clearPress);
+      handle.addEventListener('click', (e) => {
+        // En táctil, un tap corto también abre el selector.
+        if (e.detail === 0 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) {
+          e.preventDefault();
+          openEmployeePicker(handle.dataset.employeeId);
+        }
+      });
+    });
+
+    document.querySelectorAll('.schedule-employee-row').forEach((row) => {
+      row.addEventListener('dragover', (e) => {
+        if (!rowDrag) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        document.querySelectorAll('.schedule-employee-row.row-drag-target')
+          .forEach((r) => r.classList.remove('row-drag-target'));
+        if (String(row.dataset.employeeId) !== String(rowDrag.fromId)) {
+          row.classList.add('row-drag-target');
+        }
+      });
+      row.addEventListener('dragleave', (e) => {
+        if (!row.contains(e.relatedTarget)) {
+          row.classList.remove('row-drag-target');
+        }
+      });
+      row.addEventListener('drop', (e) => {
+        if (!rowDrag) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const toId = row.dataset.employeeId;
+        const fromId = rowDrag.fromId;
+        clearRowDragHighlights();
+        removeGhost();
+        rowDrag = null;
+        if (!toId || String(toId) === String(fromId)) return;
+        openTransferModal(fromId, toId);
+      });
+
+      row.querySelector('td')?.addEventListener('contextmenu', (e) => {
+        if (!contextMenu) return;
+        e.preventDefault();
+        const fromId = row.dataset.employeeId;
+        if (!fromId) return;
+        contextMenu.dataset.fromId = fromId;
+        contextMenu.style.left = e.clientX + 'px';
+        contextMenu.style.top = e.clientY + 'px';
+        contextMenu.classList.remove('hidden');
+      });
+    });
+
+    contextMenu?.querySelector('[data-action="transfer-to"]')?.addEventListener('click', () => {
+      const fromId = contextMenu.dataset.fromId;
+      contextMenu.classList.add('hidden');
+      if (!fromId) return;
+      openEmployeePicker(fromId);
+    });
+
+    document.addEventListener('click', () => contextMenu?.classList.add('hidden'));
+  }
 
   setTab('shift');
 })();

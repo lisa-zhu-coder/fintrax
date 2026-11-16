@@ -314,6 +314,245 @@ class SchedulePlanningTest extends TestCase
         $this->assertSame('day', $pasted->coverage_mode);
     }
 
+    public function test_transfer_employee_week_copy_and_swap(): void
+    {
+        $other = Employee::create([
+            'company_id' => $this->company->id,
+            'full_name' => 'Carla Destino',
+            'hours' => 40,
+            'start_date' => now()->toDateString(),
+        ]);
+        $other->stores()->attach($this->store->id);
+
+        $week = CarbonImmutable::parse('2026-11-02', 'Europe/Madrid');
+        $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+
+        app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $this->employee->id,
+            'planned_break_minutes' => 30,
+            'slots' => [
+                ['starts_at' => '2026-11-02 09:00:00', 'ends_at' => '2026-11-02 13:00:00'],
+                ['starts_at' => '2026-11-02 15:00:00', 'ends_at' => '2026-11-02 19:00:00'],
+            ],
+        ], $this->admin);
+        app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $this->employee->id,
+            'slots' => [
+                ['starts_at' => '2026-11-03 22:00:00', 'ends_at' => '2026-11-04 02:00:00'],
+            ],
+        ], $this->admin);
+        app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $other->id,
+            'slots' => [
+                ['starts_at' => '2026-11-05 10:00:00', 'ends_at' => '2026-11-05 14:00:00'],
+            ],
+        ], $this->admin);
+
+        $originalOtherIds = $draft->shifts()->where('employee_id', $other->id)->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        $preview = $this->actingAs($this->admin)->postJson(route('workforce.schedules.transfer-employee-week'), [
+            'plan_version_id' => $draft->id,
+            'from_employee_id' => $this->employee->id,
+            'to_employee_id' => $other->id,
+            'mode' => 'copy',
+            'dry_run' => true,
+        ]);
+        $preview->assertOk()
+            ->assertJsonPath('dry_run', true)
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('replace_target_shifts', 1);
+        $this->assertTrue(collect($preview->json('warnings'))->contains(
+            fn ($w) => is_string($w) && str_contains($w, 'sustituirán 1 turno')
+        ));
+
+        $copy = $this->actingAs($this->admin)->postJson(route('workforce.schedules.transfer-employee-week'), [
+            'plan_version_id' => $draft->id,
+            'from_employee_id' => $this->employee->id,
+            'to_employee_id' => $other->id,
+            'mode' => 'copy',
+            'dry_run' => false,
+        ]);
+        $copy->assertOk()->assertJsonPath('ok', true);
+        $this->assertSame(2, $draft->fresh()->shifts()->where('employee_id', $this->employee->id)->count());
+        $this->assertSame(2, $draft->fresh()->shifts()->where('employee_id', $other->id)->count());
+
+        $undoPayload = $copy->json('undo');
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.undo-employee-week-transfer'), [
+            'plan_version_id' => $draft->id,
+            'undo' => $undoPayload,
+        ])->assertOk();
+        $restoredIds = $draft->fresh()->shifts()->where('employee_id', $other->id)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $this->assertSame(1, count($restoredIds));
+        $this->assertEqualsCanonicalizing($originalOtherIds, $restoredIds);
+
+        $swap = $this->actingAs($this->admin)->postJson(route('workforce.schedules.transfer-employee-week'), [
+            'plan_version_id' => $draft->id,
+            'from_employee_id' => $this->employee->id,
+            'to_employee_id' => $other->id,
+            'mode' => 'swap',
+        ]);
+        $swap->assertOk()->assertJsonPath('ok', true);
+        $this->assertSame(1, $draft->fresh()->shifts()->where('employee_id', $this->employee->id)->count());
+        $this->assertSame(2, $draft->fresh()->shifts()->where('employee_id', $other->id)->count());
+
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.undo-employee-week-transfer'), [
+            'plan_version_id' => $draft->id,
+            'undo' => $swap->json('undo'),
+        ])->assertOk();
+        $this->assertSame(2, $draft->fresh()->shifts()->where('employee_id', $this->employee->id)->count());
+        $this->assertSame(1, $draft->fresh()->shifts()->where('employee_id', $other->id)->count());
+    }
+
+    public function test_transfer_undo_is_blocked_when_copied_shift_was_edited(): void
+    {
+        $other = Employee::create([
+            'company_id' => $this->company->id,
+            'full_name' => 'Eva Destino',
+            'hours' => 40,
+            'start_date' => now()->toDateString(),
+        ]);
+        $other->stores()->attach($this->store->id);
+
+        $week = CarbonImmutable::parse('2026-11-02', 'Europe/Madrid');
+        $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+
+        app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $this->employee->id,
+            'slots' => [
+                ['starts_at' => '2026-11-02 09:00:00', 'ends_at' => '2026-11-02 17:00:00'],
+            ],
+        ], $this->admin);
+
+        $copy = $this->actingAs($this->admin)->postJson(route('workforce.schedules.transfer-employee-week'), [
+            'plan_version_id' => $draft->id,
+            'from_employee_id' => $this->employee->id,
+            'to_employee_id' => $other->id,
+            'mode' => 'copy',
+        ])->assertOk();
+
+        $createdId = (int) ($copy->json('created_shift_ids.0'));
+        $created = WorkforceScheduleShift::query()->findOrFail($createdId);
+        $created->planned_break_minutes = 45;
+        $created->save();
+
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.undo-employee-week-transfer'), [
+            'plan_version_id' => $draft->id,
+            'undo' => $copy->json('undo'),
+        ])->assertStatus(422)
+            ->assertJsonPath('ok', false)
+            ->assertJsonFragment(['message' => 'No se puede deshacer de forma segura: El turno copiado #'.$createdId.' fue editado después de la copia.']);
+
+        $this->assertSame(1, $draft->fresh()->shifts()->where('employee_id', $other->id)->count());
+    }
+
+    public function test_transfer_employee_week_blocks_absence_conflicts_and_keeps_absences(): void
+    {
+        $other = Employee::create([
+            'company_id' => $this->company->id,
+            'full_name' => 'Diego Destino',
+            'hours' => 40,
+            'start_date' => now()->toDateString(),
+        ]);
+        $other->stores()->attach($this->store->id);
+
+        $week = CarbonImmutable::parse('2026-11-02', 'Europe/Madrid');
+        $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+        $type = WorkforceAbsenceType::query()->where('code', 'medical_leave')->first()
+            ?? WorkforceAbsenceType::query()->where('is_absence_block', true)->firstOrFail();
+
+        app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $this->employee->id,
+            'slots' => [
+                ['starts_at' => '2026-11-04 09:00:00', 'ends_at' => '2026-11-04 17:00:00'],
+            ],
+        ], $this->admin);
+        app(SchedulePlanService::class)->createAbsence($draft, [
+            'employee_id' => $other->id,
+            'absence_type_id' => $type->id,
+            'starts_on' => '2026-11-04',
+            'ends_on' => '2026-11-04',
+            'coverage_mode' => 'day',
+        ], $this->admin);
+
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.transfer-employee-week'), [
+            'plan_version_id' => $draft->id,
+            'from_employee_id' => $this->employee->id,
+            'to_employee_id' => $other->id,
+            'mode' => 'copy',
+        ])->assertStatus(422)->assertJsonPath('ok', false);
+
+        $this->assertSame(1, $draft->fresh()->absences()->where('employee_id', $other->id)->count());
+        $this->assertSame(0, $draft->fresh()->shifts()->where('employee_id', $other->id)->count());
+    }
+
+    public function test_paste_block_applies_to_multiple_cells_and_skips_conflicts(): void
+    {
+        $other = Employee::create([
+            'company_id' => $this->company->id,
+            'full_name' => 'Bruno Turno',
+            'hours' => 40,
+            'start_date' => now()->toDateString(),
+        ]);
+        $other->stores()->attach($this->store->id);
+
+        $week = CarbonImmutable::parse('2026-11-02', 'Europe/Madrid');
+        $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+
+        // Conflicto previo el miércoles de Ana.
+        app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $this->employee->id,
+            'slots' => [
+                ['starts_at' => '2026-11-04 09:00:00', 'ends_at' => '2026-11-04 17:00:00'],
+            ],
+        ], $this->admin);
+
+        $response = $this->actingAs($this->admin)->postJson(route('workforce.schedules.paste'), [
+            'plan_version_id' => $draft->id,
+            'items' => [
+                [
+                    'employee_id' => $this->employee->id,
+                    'planned_break_minutes' => 30,
+                    'slots' => [
+                        ['starts_at' => '2026-11-03 09:00:00', 'ends_at' => '2026-11-03 17:00:00'],
+                    ],
+                ],
+                [
+                    'employee_id' => $this->employee->id,
+                    'planned_break_minutes' => 30,
+                    'slots' => [
+                        ['starts_at' => '2026-11-04 09:00:00', 'ends_at' => '2026-11-04 17:00:00'],
+                    ],
+                ],
+                [
+                    'employee_id' => $other->id,
+                    'planned_break_minutes' => 30,
+                    'slots' => [
+                        ['starts_at' => '2026-11-05 09:00:00', 'ends_at' => '2026-11-05 17:00:00'],
+                    ],
+                ],
+                // Duplicado accidental: debe ignorarse.
+                [
+                    'employee_id' => $other->id,
+                    'planned_break_minutes' => 30,
+                    'slots' => [
+                        ['starts_at' => '2026-11-05 09:00:00', 'ends_at' => '2026-11-05 17:00:00'],
+                    ],
+                ],
+            ],
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('created', 2)
+            ->assertJsonCount(1, 'errors');
+
+        $this->assertSame(1, $draft->shifts()->where('employee_id', $this->employee->id)
+            ->whereHas('slots', fn ($q) => $q->whereDate('starts_at', '2026-11-03'))->count());
+        $this->assertSame(1, $draft->shifts()->where('employee_id', $other->id)->count());
+        // El miércoles conflictivo no se duplica.
+        $this->assertSame(1, $draft->shifts()->where('employee_id', $this->employee->id)
+            ->whereHas('slots', fn ($q) => $q->whereDate('starts_at', '2026-11-04'))->count());
+    }
+
     public function test_template_and_manager_store_scope(): void
     {
         $tpl = app(\App\Services\Workforce\ScheduleTemplateService::class)->createTemplate([
@@ -532,7 +771,12 @@ class SchedulePlanningTest extends TestCase
             ->assertSee('schedule-drawer')
             ->assertSee('Sin asignar')
             ->assertSee('Turno')
-            ->assertSee('Ausencia');
+            ->assertSee('Ausencia')
+            ->assertSee('schedule-row-handle')
+            ->assertSee('modal-row-pick-employee')
+            ->assertSee('Elegir empleado destino')
+            ->assertSee('Copiar horarios')
+            ->assertSee('Intercambiar horarios');
 
         $week = CarbonImmutable::parse('2026-11-02', 'Europe/Madrid');
         $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];

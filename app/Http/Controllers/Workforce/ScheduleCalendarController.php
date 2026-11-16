@@ -310,6 +310,63 @@ class ScheduleCalendarController extends Controller
         return response()->json($result);
     }
 
+    public function transferEmployeeWeek(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'plan_version_id' => ['required', 'integer'],
+            'from_employee_id' => ['required', 'integer'],
+            'to_employee_id' => ['required', 'integer', 'different:from_employee_id'],
+            'mode' => ['required', 'in:copy,swap'],
+            'dry_run' => ['nullable', 'boolean'],
+        ]);
+
+        $draft = WorkforceSchedulePlanVersion::query()->with('plan')->findOrFail($data['plan_version_id']);
+        $this->authorizeStoreAccess((int) $draft->plan->store_id);
+
+        $result = $this->copier->transferEmployeeWeek(
+            $draft,
+            (int) $data['from_employee_id'],
+            (int) $data['to_employee_id'],
+            (string) $data['mode'],
+            $request->user(),
+            $request->boolean('dry_run'),
+        );
+
+        $status = ($result['ok'] ?? false) ? 200 : 422;
+
+        return response()->json($result, $status);
+    }
+
+    public function undoEmployeeWeekTransfer(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'plan_version_id' => ['required', 'integer'],
+            'undo' => ['required', 'array'],
+            'undo.mode' => ['required', 'in:copy,swap'],
+        ]);
+
+        // validated() solo conserva claves con regla; el payload completo va en input().
+        $undo = $request->input('undo', []);
+        if (! is_array($undo) || ! isset($undo['mode'])) {
+            $undo = $data['undo'];
+        }
+
+        $draft = WorkforceSchedulePlanVersion::query()->with('plan')->findOrFail($data['plan_version_id']);
+        $this->authorizeStoreAccess((int) $draft->plan->store_id);
+
+        try {
+            $result = $this->copier->undoEmployeeWeekTransfer($draft, $undo, $request->user());
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'ok' => false,
+                'message' => $e->validator->errors()->first() ?: 'No se puede deshacer de forma segura.',
+                'errors' => $e->errors(),
+            ], 422);
+        }
+
+        return response()->json($result);
+    }
+
     public function applyTemplate(Request $request): RedirectResponse|JsonResponse
     {
         $data = $request->validate([

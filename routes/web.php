@@ -333,6 +333,8 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/workforce/schedules/publish', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'publish'])->name('workforce.schedules.publish');
     Route::post('/workforce/schedules/copy-week', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'copyWeek'])->name('workforce.schedules.copy-week');
     Route::post('/workforce/schedules/paste', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'paste'])->name('workforce.schedules.paste');
+    Route::post('/workforce/schedules/transfer-employee-week', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'transferEmployeeWeek'])->name('workforce.schedules.transfer-employee-week');
+    Route::post('/workforce/schedules/undo-employee-week-transfer', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'undoEmployeeWeekTransfer'])->name('workforce.schedules.undo-employee-week-transfer');
     Route::post('/workforce/schedules/apply-template', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'applyTemplate'])->name('workforce.schedules.apply-template');
     Route::post('/workforce/schedules/bulk-role', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'bulkRole'])->name('workforce.schedules.bulk-role');
     Route::get('/workforce/schedule-roles', [\App\Http\Controllers\Workforce\ScheduleRoleController::class, 'index'])->name('workforce.schedule-roles.index');

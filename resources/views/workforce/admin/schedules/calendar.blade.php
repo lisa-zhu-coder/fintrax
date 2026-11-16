@@ -20,9 +20,12 @@
      data-store-name="{{ $store->name }}"
      data-can-edit="{{ $canEdit ? '1' : '0' }}"
      data-paste-url="{{ route('workforce.schedules.paste') }}"
+     data-transfer-week-url="{{ route('workforce.schedules.transfer-employee-week') }}"
+     data-undo-transfer-week-url="{{ route('workforce.schedules.undo-employee-week-transfer') }}"
      data-bulk-role-url="{{ route('workforce.schedules.bulk-role') }}"
      data-shift-store-url="{{ route('workforce.schedules.shifts.store', [], false) }}"
      data-absence-store-url="{{ route('workforce.schedules.absences.store', [], false) }}"
+     data-view-mode="{{ $viewMode }}"
      data-csrf="{{ csrf_token() }}"
      data-roles='@json($rolesJson)'
      data-absence-types='@json($absenceTypesJson)'
@@ -141,7 +144,7 @@
         <table class="min-w-[1200px] w-full border-collapse text-sm" id="schedule-grid">
             <thead class="sticky top-0 z-20 bg-slate-100/95 dark:bg-slate-900/95 backdrop-blur">
                 <tr>
-                    <th class="sticky left-0 z-30 bg-slate-100 dark:bg-slate-900 px-3 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-slate-500 w-52 border-b border-slate-200 dark:border-slate-700">Empleado</th>
+                    <th class="sticky left-0 z-30 bg-slate-100 dark:bg-slate-900 px-2 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-slate-500 w-56 border-b border-slate-200 dark:border-slate-700">Empleado</th>
                     @foreach($days as $i => $day)
                         <th class="px-2 py-3 text-center border-b border-slate-200 dark:border-slate-700 min-w-[140px] {{ $day->isToday() ? 'bg-brand-50/80 dark:bg-brand-900/20' : '' }}">
                             <div class="text-[11px] font-bold uppercase tracking-wide text-slate-500">
@@ -174,10 +177,27 @@
 
                 @foreach($employees as $employee)
                     @php $sum = $summaries[$employee->id] ?? null; @endphp
-                    <tr class="border-b border-slate-100 dark:border-slate-700 group" data-employee-id="{{ $employee->id }}" data-employee-name="{{ $employee->full_name }}">
-                        <td class="sticky left-0 z-10 bg-white dark:bg-slate-800 px-3 py-3 group-hover:bg-slate-50 dark:group-hover:bg-slate-800/80">
-                            <div class="font-medium text-slate-900 dark:text-slate-100">{{ $employee->full_name }}</div>
-                            <div class="text-[11px] text-slate-500">Contrato {{ number_format((float) (app(\App\Services\Workforce\ContractProfileService::class)->weeklyHoursFor($employee) ?? $employee->hours ?? 0), 1) }} h</div>
+                    <tr class="schedule-employee-row border-b border-slate-100 dark:border-slate-700 group" data-employee-id="{{ $employee->id }}" data-employee-name="{{ $employee->full_name }}">
+                        <td class="sticky left-0 z-10 bg-white dark:bg-slate-800 px-2 py-3 group-hover:bg-slate-50 dark:group-hover:bg-slate-800/80">
+                            <div class="flex items-start gap-1.5">
+                                @if($canEdit && $viewMode === 'week')
+                                    <button type="button"
+                                            class="schedule-row-handle mt-0.5 flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded text-slate-300 opacity-0 transition group-hover:opacity-100 hover:bg-slate-100 hover:text-slate-500 active:cursor-grabbing dark:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-300"
+                                            draggable="true"
+                                            data-employee-id="{{ $employee->id }}"
+                                            data-employee-name="{{ $employee->full_name }}"
+                                            title="Arrastrar planificación semanal"
+                                            aria-label="Arrastrar planificación semanal de {{ $employee->full_name }}">
+                                        <svg class="h-4 w-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                            <path d="M5 3.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm4 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM5 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm4 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm-4 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm4 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/>
+                                        </svg>
+                                    </button>
+                                @endif
+                                <div class="min-w-0 flex-1">
+                                    <div class="font-medium text-slate-900 dark:text-slate-100 truncate" title="{{ $employee->full_name }}">{{ $employee->full_name }}</div>
+                                    <div class="text-[11px] text-slate-500">Contrato {{ number_format((float) (app(\App\Services\Workforce\ContractProfileService::class)->weeklyHoursFor($employee) ?? $employee->hours ?? 0), 1) }} h</div>
+                                </div>
+                            </div>
                         </td>
                         @foreach($days as $day)
                             @php $date = $day->toDateString(); @endphp
@@ -429,10 +449,57 @@
             </div>
         </form>
     </dialog>
+
+    <dialog id="modal-row-transfer" class="rounded-2xl p-0 w-full max-w-md backdrop:bg-slate-900/40">
+        <div class="bg-white dark:bg-slate-800 p-4 space-y-3">
+            <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Transferir planificación semanal</h2>
+            <p id="row-transfer-summary" class="text-sm text-slate-600 dark:text-slate-300"></p>
+            <div id="row-transfer-replace" class="hidden rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs font-semibold text-amber-900 dark:text-amber-100"></div>
+            <div id="row-transfer-warnings" class="hidden rounded-xl bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 space-y-1"></div>
+            <div id="row-transfer-conflicts" class="hidden rounded-xl bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 space-y-1"></div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Las ausencias no se copian ni se intercambian. Solo se transfieren turnos del borrador.</p>
+            <div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
+                <button type="button" id="row-transfer-cancel" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">Cancelar</button>
+                <button type="button" id="row-transfer-swap" class="rounded-xl border border-brand-300 dark:border-brand-700 bg-brand-50 dark:bg-brand-900/30 px-3 py-2 text-sm font-semibold text-brand-800 dark:text-brand-200">Intercambiar horarios</button>
+                <button type="button" id="row-transfer-copy" class="rounded-xl bg-brand-600 px-3 py-2 text-sm font-semibold text-white">Copiar horarios</button>
+            </div>
+        </div>
+    </dialog>
+
+    <dialog id="modal-row-pick-employee" class="rounded-2xl p-0 w-full max-w-md backdrop:bg-slate-900/40">
+        <div class="bg-white dark:bg-slate-800 p-4 space-y-3">
+            <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Elegir empleado destino</h2>
+            <p id="row-pick-from-label" class="text-xs text-slate-500 dark:text-slate-400"></p>
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-200">Buscar
+                <input type="search" id="row-pick-search" autocomplete="off" placeholder="Nombre del empleado…"
+                       class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm">
+            </label>
+            <div id="row-pick-list" class="max-h-64 overflow-auto rounded-xl border border-slate-200 dark:border-slate-600 divide-y divide-slate-100 dark:divide-slate-700"></div>
+            <div class="flex justify-end">
+                <button type="button" id="row-pick-cancel" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">Cancelar</button>
+            </div>
+        </div>
+    </dialog>
+
+    <div id="row-transfer-context" class="hidden fixed z-[90] min-w-[12rem] rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 py-1 shadow-lg text-sm">
+        <button type="button" data-action="transfer-to" class="block w-full px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-700">Transferir a…</button>
+    </div>
     @endif
 </div>
 
 @if($canEdit)
-<script src="{{ asset('workforce/js/schedule-editor.js') }}?v=12" defer></script>
+<style>
+  .schedule-employee-row.row-drag-source td { background-color: rgba(37, 173, 159, 0.10) !important; }
+  .schedule-employee-row.row-drag-target td { outline: 2px solid rgba(34, 77, 95, 0.45); outline-offset: -2px; background-color: rgba(34, 77, 95, 0.08) !important; }
+  .schedule-row-ghost {
+    position: fixed; z-index: 100; pointer-events: none; opacity: 0.92;
+    padding: 0.5rem 0.75rem; border-radius: 0.75rem;
+    background: #fff; color: #0f172a; font-size: 0.75rem; font-weight: 600;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18);
+    border: 1px solid rgba(148, 163, 184, 0.5);
+  }
+  .dark .schedule-row-ghost { background: #1e293b; color: #f1f5f9; border-color: rgba(71, 85, 105, 0.8); }
+</style>
+<script src="{{ asset('workforce/js/schedule-editor.js') }}?v=14" defer></script>
 @endif
 @endsection

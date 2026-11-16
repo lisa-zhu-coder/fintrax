@@ -1,6 +1,6 @@
 # Fase 4.4.2 — Motor de cálculo diario (preparación)
 
-Estado: **no implementado**. Documento de entradas y dependencias tras el cierre de 4.4.1.
+Estado: **implementado** (motor + tabla `workforce_daily_labor_results` + UI en Control horario). Este documento describe entradas y distinciones; el código vive en `DailyLaborCalculationService`.
 
 ## Objetivo
 

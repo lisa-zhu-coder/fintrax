@@ -307,6 +307,10 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/workforce/validations/reconcile-bulk', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'reconcileBulk'])->name('workforce.validations.reconcile-bulk');
     Route::post('/workforce/validations/{validation}/reconcile', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'reconcile'])->name('workforce.validations.reconcile');
     Route::post('/workforce/validations/{validation}/reopen', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'reopen'])->name('workforce.validations.reopen');
+    Route::get('/workforce/daily-labor', [\App\Http\Controllers\Workforce\DailyLaborResultController::class, 'index'])->name('workforce.daily-labor.index');
+    Route::post('/workforce/daily-labor/recalculate-week', [\App\Http\Controllers\Workforce\DailyLaborResultController::class, 'recalculateWeek'])->name('workforce.daily-labor.recalculate-week');
+    Route::get('/workforce/daily-labor/{result}', [\App\Http\Controllers\Workforce\DailyLaborResultController::class, 'show'])->name('workforce.daily-labor.show');
+    Route::post('/workforce/daily-labor/{result}/recalculate', [\App\Http\Controllers\Workforce\DailyLaborResultController::class, 'recalculate'])->name('workforce.daily-labor.recalculate');
     Route::get('/workforce/corrections', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'index'])->name('workforce.corrections.index');
     Route::get('/workforce/workdays/{workday}/corrections/create', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'create'])->name('workforce.corrections.create');
     Route::post('/workforce/workdays/{workday}/corrections', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'store'])->name('workforce.corrections.store');

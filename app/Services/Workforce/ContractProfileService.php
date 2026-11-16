@@ -219,6 +219,43 @@ final class ContractProfileService
     }
 
     /**
+     * Horas contractuales del día civil, solo si el perfil vigente tiene distribución fija.
+     * Devuelve null cuando la comparación diaria debe diferirse al período (sin ÷5).
+     * Un override semanal sin distribución también difiere (null).
+     */
+    public function dailyHoursFor(Employee $employee, ?CarbonImmutable $on = null): ?float
+    {
+        $on = ($on ?? CarbonImmutable::now('UTC'))->setTimezone('Europe/Madrid')->startOfDay();
+        $assignment = $this->resolveForEmployee($employee, $on);
+        $profile = $assignment?->profile;
+        if (! $profile || ! $profile->isFixedDistribution()) {
+            return null;
+        }
+
+        // Un override semanal sin redistribución diaria explícita no inventa cuota diaria.
+        if ($assignment?->weekly_hours_override !== null) {
+            return null;
+        }
+
+        $dist = is_array($profile->weekly_distribution) ? $profile->weekly_distribution : [];
+        $key = match ((int) $on->dayOfWeek) {
+            1 => 'mon',
+            2 => 'tue',
+            3 => 'wed',
+            4 => 'thu',
+            5 => 'fri',
+            6 => 'sat',
+            default => 'sun',
+        };
+
+        if (! array_key_exists($key, $dist) || $dist[$key] === null || $dist[$key] === '') {
+            return 0.0;
+        }
+
+        return (float) $dist[$key];
+    }
+
+    /**
      * Cambio temporal con retorno automático de la jornada habitual.
      * No depende de cron: weeklyHoursFor() resuelve por fecha con las tres asignaciones.
      *

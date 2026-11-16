@@ -12,6 +12,7 @@ trait CreatesWorkforceSchema
         Schema::create('companies', function (Blueprint $table) {
             $table->id();
             $table->string('name');
+            $table->string('cif')->nullable();
             $table->timestamps();
             $table->softDeletes();
         });
@@ -90,6 +91,7 @@ trait CreatesWorkforceSchema
             $table->foreignId('company_id')->constrained('companies');
             $table->string('full_name');
             $table->string('dni')->nullable();
+            $table->string('social_security')->nullable();
             $table->string('position')->nullable();
             $table->unsignedBigInteger('job_position_id')->nullable();
             $table->decimal('hours', 5, 2)->nullable();

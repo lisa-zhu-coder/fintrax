@@ -311,6 +311,12 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/workforce/daily-labor/recalculate-week', [\App\Http\Controllers\Workforce\DailyLaborResultController::class, 'recalculateWeek'])->name('workforce.daily-labor.recalculate-week');
     Route::get('/workforce/daily-labor/{result}', [\App\Http\Controllers\Workforce\DailyLaborResultController::class, 'show'])->name('workforce.daily-labor.show');
     Route::post('/workforce/daily-labor/{result}/recalculate', [\App\Http\Controllers\Workforce\DailyLaborResultController::class, 'recalculate'])->name('workforce.daily-labor.recalculate');
+    Route::get('/workforce/monthly-balances', [\App\Http\Controllers\Workforce\MonthlyLaborBalanceController::class, 'index'])->name('workforce.monthly-balances.index');
+    Route::post('/workforce/monthly-balances/recalculate-all', [\App\Http\Controllers\Workforce\MonthlyLaborBalanceController::class, 'recalculateAll'])->name('workforce.monthly-balances.recalculate-all');
+    Route::get('/workforce/monthly-balances/{balance}', [\App\Http\Controllers\Workforce\MonthlyLaborBalanceController::class, 'show'])->name('workforce.monthly-balances.show');
+    Route::post('/workforce/monthly-balances/{balance}/recalculate', [\App\Http\Controllers\Workforce\MonthlyLaborBalanceController::class, 'recalculate'])->name('workforce.monthly-balances.recalculate');
+    Route::post('/workforce/labor-periods/{period}/close', [\App\Http\Controllers\Workforce\MonthlyLaborBalanceController::class, 'close'])->name('workforce.monthly-balances.close');
+    Route::post('/workforce/labor-periods/{period}/reopen', [\App\Http\Controllers\Workforce\MonthlyLaborBalanceController::class, 'reopen'])->name('workforce.monthly-balances.reopen');
     Route::get('/workforce/corrections', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'index'])->name('workforce.corrections.index');
     Route::get('/workforce/workdays/{workday}/corrections/create', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'create'])->name('workforce.corrections.create');
     Route::post('/workforce/workdays/{workday}/corrections', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'store'])->name('workforce.corrections.store');

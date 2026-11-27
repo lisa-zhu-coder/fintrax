@@ -325,6 +325,18 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::get('/workforce/additional-hours/{case}', [\App\Http\Controllers\Workforce\AdditionalHourController::class, 'show'])->name('workforce.additional-hours.show');
     Route::post('/workforce/additional-hours/{case}/start-review', [\App\Http\Controllers\Workforce\AdditionalHourController::class, 'startReview'])->name('workforce.additional-hours.start-review');
     Route::post('/workforce/additional-hours/{case}/decide', [\App\Http\Controllers\Workforce\AdditionalHourController::class, 'decide'])->name('workforce.additional-hours.decide');
+    Route::get('/workforce/hour-bank', [\App\Http\Controllers\Workforce\HourBankController::class, 'index'])->name('workforce.hour-bank.index');
+    Route::get('/workforce/hour-bank/employees/{employee}', [\App\Http\Controllers\Workforce\HourBankController::class, 'show'])->name('workforce.hour-bank.show');
+    Route::post('/workforce/hour-bank/decisions/{decision}/classify', [\App\Http\Controllers\Workforce\HourBankController::class, 'classify'])->name('workforce.hour-bank.classify');
+    Route::post('/workforce/hour-bank/decisions/{decision}/credit', [\App\Http\Controllers\Workforce\HourBankController::class, 'credit'])->name('workforce.hour-bank.credit');
+    Route::post('/workforce/hour-bank/employees/{employee}/reserve', [\App\Http\Controllers\Workforce\HourBankController::class, 'reserve'])->name('workforce.hour-bank.reserve');
+    Route::post('/workforce/hour-bank/reservations/{reservation}/release', [\App\Http\Controllers\Workforce\HourBankController::class, 'release'])->name('workforce.hour-bank.release');
+    Route::post('/workforce/hour-bank/reservations/{reservation}/consume', [\App\Http\Controllers\Workforce\HourBankController::class, 'consume'])->name('workforce.hour-bank.consume');
+    Route::post('/workforce/hour-bank/employees/{employee}/adjust', [\App\Http\Controllers\Workforce\HourBankController::class, 'adjust'])->name('workforce.hour-bank.adjust');
+    Route::post('/workforce/hour-bank/employees/{employee}/pay', [\App\Http\Controllers\Workforce\HourBankController::class, 'pay'])->name('workforce.hour-bank.pay');
+    Route::post('/workforce/hour-bank/cases/{case}/recognize', [\App\Http\Controllers\Workforce\HourBankController::class, 'recognize'])->name('workforce.hour-bank.recognize');
+    Route::post('/workforce/hour-bank/cases/{case}/reject', [\App\Http\Controllers\Workforce\HourBankController::class, 'rejectCase'])->name('workforce.hour-bank.reject');
+    Route::post('/workforce/hour-bank/reservations/{reservation}/confirm-enjoyment', [\App\Http\Controllers\Workforce\HourBankController::class, 'confirmEnjoyment'])->name('workforce.hour-bank.confirm-enjoyment');
     Route::get('/workforce/corrections', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'index'])->name('workforce.corrections.index');
     Route::get('/workforce/workdays/{workday}/corrections/create', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'create'])->name('workforce.corrections.create');
     Route::post('/workforce/workdays/{workday}/corrections', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'store'])->name('workforce.corrections.store');

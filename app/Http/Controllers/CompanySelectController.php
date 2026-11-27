@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Company;
+use App\Models\WorkforceHourSettlement;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 
 class CompanySelectController extends Controller
 {
@@ -158,7 +160,8 @@ class CompanySelectController extends Controller
     }
 
     /**
-     * Eliminar definitivamente una empresa archivada (y todos sus datos en cascada).
+     * Eliminar definitivamente una empresa archivada.
+     * Las liquidaciones de horas impiden el borrado físico para conservar el historial.
      */
     public function forceDelete(int $company)
     {
@@ -168,6 +171,13 @@ class CompanySelectController extends Controller
 
         $company = Company::withoutGlobalScopes()->withTrashed()->findOrFail($company);
         $name = $company->name;
+
+        if (Schema::hasTable('workforce_hour_settlements')
+            && WorkforceHourSettlement::withoutGlobalScopes()->where('company_id', $company->id)->exists()) {
+            return redirect()
+                ->route('company.select')
+                ->with('error', 'No se puede eliminar definitivamente la empresa "'.$name.'": tiene liquidaciones de horas. El historial de pago se conserva.');
+        }
 
         // Si estaba en sesión, salir
         if (session('company_id') == $company->id) {

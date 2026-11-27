@@ -12,6 +12,7 @@ use App\Models\Store;
 use App\Models\User;
 use App\Models\WorkforceContractProfile;
 use App\Models\WorkforceEmployeeContractAssignment;
+use App\Models\WorkforceHourSettlement;
 use App\Services\Workforce\ContractProfileService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -1126,6 +1127,13 @@ class EmployeeController extends Controller
             if ($enforcedStoreId !== null && ! $employee->stores->contains('id', $enforcedStoreId)) {
                 abort(403, 'No tienes acceso a este empleado.');
             }
+        }
+
+        if (Schema::hasTable('workforce_hour_settlements')
+            && WorkforceHourSettlement::withoutGlobalScopes()->where('employee_id', $employee->id)->exists()) {
+            return redirect()
+                ->route('employees.index', ['archived' => 1])
+                ->with('error', 'No se puede eliminar definitivamente: esta empleada tiene liquidaciones de horas. El historial de pago se conserva.');
         }
 
         // Desvincular usuario (si existe) para no dejar referencias rotas.

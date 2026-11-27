@@ -941,8 +941,8 @@ trait CreatesWorkforceSchema
         Schema::create('workforce_hour_settlements', function (Blueprint $table) {
             $table->id();
             $table->uuid('uuid')->unique();
-            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
-            $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
+            $table->foreignId('company_id')->constrained('companies')->restrictOnDelete();
+            $table->foreignId('employee_id')->index()->constrained('employees')->restrictOnDelete();
             $table->unsignedBigInteger('store_id')->nullable()->index();
             $table->unsignedInteger('seconds');
             $table->decimal('hourly_rate', 10, 2);
@@ -962,7 +962,7 @@ trait CreatesWorkforceSchema
 
         Schema::create('workforce_hour_settlement_lines', function (Blueprint $table) {
             $table->id();
-            $table->unsignedBigInteger('settlement_id')->index();
+            $table->foreignId('settlement_id')->index()->constrained('workforce_hour_settlements')->cascadeOnDelete();
             $table->unsignedBigInteger('decision_id')->index();
             $table->unsignedInteger('seconds');
             $table->string('origin', 32);

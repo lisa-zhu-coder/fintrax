@@ -566,6 +566,100 @@ class HourSettlementPhase453Test extends TestCase
         $this->assertSame(0, DB::table('payrolls')->count());
     }
 
+    public function test_historical_settlement_blocks_physical_delete_and_keeps_payment_facts(): void
+    {
+        $decision = $this->creditBank(3600);
+        $settlement = $this->pay($decision, [
+            'minutes' => 60,
+            'payment_method' => 'cash',
+            'idempotency_key' => 'history-1',
+        ]);
+
+        $settlement->refresh();
+        $this->assertSame($this->company->id, (int) $settlement->company_id);
+        $this->assertSame($this->employee->id, (int) $settlement->employee_id);
+        $this->assertSame(3600, (int) $settlement->seconds);
+        $this->assertSame('10.00', $settlement->hourly_rate);
+        $this->assertSame('10.00', $settlement->amount);
+        $this->assertSame('2026-11-27', $settlement->paid_on->toDateString());
+        $this->assertSame('cash', $settlement->payment_method);
+        $this->assertNotNull($settlement->financial_entry_id);
+        $this->assertSame(1, $settlement->lines()->count());
+
+        $foreignKeys = collect(DB::select("PRAGMA foreign_key_list('workforce_hour_settlements')"))
+            ->keyBy('from');
+        $this->assertSame('RESTRICT', strtoupper((string) $foreignKeys['company_id']->on_delete));
+        $this->assertSame('RESTRICT', strtoupper((string) $foreignKeys['employee_id']->on_delete));
+
+        $this->employee->delete();
+        $this->assertNotNull(WorkforceHourSettlement::query()->find($settlement->id));
+        $this->assertNotNull(Employee::onlyTrashed()->find($this->employee->id));
+
+        $this->actingAs($this->admin)
+            ->withSession(['company_id' => $this->company->id])
+            ->delete(route('employees.force-destroy', $this->employee->id))
+            ->assertRedirect(route('employees.index', ['archived' => 1]))
+            ->assertSessionHas('error');
+
+        $this->assertNotNull(Employee::onlyTrashed()->find($this->employee->id));
+        $kept = WorkforceHourSettlement::query()->findOrFail($settlement->id);
+        $this->assertSame('10.00', $kept->hourly_rate);
+        $this->assertSame('10.00', $kept->amount);
+        $this->assertSame(3600, (int) $kept->seconds);
+        $this->assertSame($settlement->financial_entry_id, $kept->financial_entry_id);
+
+        try {
+            DB::table('employees')->where('id', $this->employee->id)->delete();
+            $this->fail('El borrado físico de la empleada debía quedar rechazado por la clave foránea.');
+        } catch (QueryException $exception) {
+            $this->assertStringContainsString('FOREIGN KEY', $exception->getMessage());
+        }
+
+        $superRole = Role::create(['key' => 'super_admin', 'name' => 'Super', 'level' => 100, 'permissions' => []]);
+        $super = User::create([
+            'company_id' => null,
+            'username' => 'super453',
+            'name' => 'Super',
+            'email' => 'super453@test.com',
+            'password' => Hash::make('password'),
+            'role_id' => $superRole->id,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($super)
+            ->delete(route('company.force-delete', $this->company->id))
+            ->assertRedirect(route('company.select'))
+            ->assertSessionHas('error');
+
+        $this->assertNotNull(Company::query()->find($this->company->id));
+        $this->assertNotNull(WorkforceHourSettlement::query()->find($settlement->id));
+
+        try {
+            DB::table('companies')->where('id', $this->company->id)->delete();
+            $this->fail('El borrado físico de la empresa debía quedar rechazado por la clave foránea.');
+        } catch (QueryException $exception) {
+            $this->assertStringContainsString('FOREIGN KEY', $exception->getMessage());
+        }
+
+        $other = Employee::create([
+            'company_id' => $this->company->id,
+            'full_name' => 'Sin liquidaciones',
+            'hours' => 40,
+            'start_date' => '2026-11-01',
+        ]);
+        $other->delete();
+
+        $this->actingAs($this->admin)
+            ->withSession(['company_id' => $this->company->id])
+            ->delete(route('employees.force-destroy', $other->id))
+            ->assertRedirect(route('employees.index', ['archived' => 1]))
+            ->assertSessionHas('success');
+
+        $this->assertNull(Employee::withTrashed()->find($other->id));
+        $this->assertNotNull(WorkforceHourSettlement::query()->find($settlement->id));
+        $this->assertSame(1, FinancialEntry::query()->count());
+    }
+
     private function pay(WorkforceAdditionalHourDecision $decision, array $overrides = []): WorkforceHourSettlement
     {
         $minutes = $overrides['minutes'] ?? 60;

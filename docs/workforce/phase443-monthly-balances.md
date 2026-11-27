@@ -26,6 +26,7 @@ Consolidar por empleado y período (inicialmente mes natural):
 5. Cierre bloqueado con balances incompletos/desactualizados o diarios `needs_review`.
 6. Recálculo diario marca el balance mensual como `outdated` (si el período no está cerrado).
 
-## Fuera de alcance (4.4.4+)
+## Fuera de alcance (cerrado en 4.4.4 / pendiente 4.5)
 
-Bolsa de horas, autorización de adicionales, compensaciones, liquidaciones, gastos, `overtime_records`.
+- 4.4.4: detección y autorización humana de horas adicionales → ver `phase444-additional-hours.md`.
+- 4.5+: bolsa de horas, compensaciones, liquidaciones, gastos, `overtime_records`.

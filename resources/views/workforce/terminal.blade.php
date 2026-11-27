@@ -46,8 +46,8 @@
         };
     </script>
     <script src="{{ asset('workforce/js/db.js') }}"></script>
-    <script src="{{ asset('workforce/js/sync.js') }}"></script>
-    <script src="{{ asset('workforce/js/terminal-app.js') }}"></script>
+    <script src="{{ asset('workforce/js/sync.js') }}?v={{ @filemtime(public_path('workforce/js/sync.js')) ?: '1' }}"></script>
+    <script src="{{ asset('workforce/js/terminal-app.js') }}?v={{ @filemtime(public_path('workforce/js/terminal-app.js')) ?: '1' }}"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', function () {

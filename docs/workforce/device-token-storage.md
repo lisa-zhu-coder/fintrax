@@ -5,6 +5,7 @@
 ## Qué se guarda
 - Token de dispositivo (Bearer hacia `/api/workforce/*`)
 - Datos de presentación del establecimiento/tema
+- En terminales **pendientes**, copia cifrada del código de activación (`activation_code_encrypted`) para poder mostrarlo de nuevo en Fintrax; se borra al activar o revocar.
 
 ## Qué no se guarda
 - PIN del empleado
@@ -23,3 +24,4 @@
 - Service Worker **no** cachea `/api/`.
 - Rate-limit y validación de estados en Laravel.
 - Sin PIN offline descargado en piloto.
+- Si `/terminal/bootstrap` o `/sync` responde **401**, la PWA borra IndexedDB (`auth` + bootstrap) y vuelve a la pantalla de activación (no reutiliza la tienda en caché).

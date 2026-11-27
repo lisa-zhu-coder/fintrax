@@ -328,9 +328,12 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/workforce/corrections/{correction}/reject', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'reject'])->name('workforce.corrections.reject');
     Route::get('/workforce/devices', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'index'])->name('workforce.admin.devices');
     Route::post('/workforce/devices', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'store'])->name('workforce.admin.devices.store');
+    Route::post('/workforce/devices/{device}/reveal-code', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'revealCode'])->name('workforce.admin.devices.reveal-code');
     Route::post('/workforce/devices/{device}/revoke', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'revoke'])->name('workforce.admin.devices.revoke');
+    Route::delete('/workforce/devices/{device}', [\App\Http\Controllers\Workforce\DeviceAdminPageController::class, 'destroy'])->name('workforce.admin.devices.destroy');
     Route::post('/workforce/devices/api', [\App\Http\Controllers\Workforce\DeviceAdminController::class, 'store'])->name('workforce.devices.store');
     Route::post('/workforce/devices/api/{device}/revoke', [\App\Http\Controllers\Workforce\DeviceAdminController::class, 'revoke'])->name('workforce.devices.revoke');
+    Route::delete('/workforce/devices/api/{device}', [\App\Http\Controllers\Workforce\DeviceAdminController::class, 'destroy'])->name('workforce.devices.destroy');
     Route::post('/workforce/employees/{employee}/pins', [\App\Http\Controllers\Workforce\PinAdminController::class, 'store'])->name('workforce.pins.store');
 
     // Workforce · Horarios y turnos (Fase 4.3)

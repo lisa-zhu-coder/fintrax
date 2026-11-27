@@ -28,10 +28,14 @@
     return csrfHeaders({ Authorization: 'Bearer ' + auth.token });
   }
 
+  /**
+   * Comprueba bootstrap con el servidor.
+   * @returns {Promise<{ok:true, data:object}|{ok:false, code:'no_auth'|'device_revoked'|'offline'|'http_error', status?:number}>}
+   */
   async function probeOnline() {
     try {
       const headers = await authHeaders();
-      if (!headers) return false;
+      if (!headers) return { ok: false, code: 'no_auth' };
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 8000);
       const res = await fetch(apiBase() + '/terminal/bootstrap', {
@@ -41,13 +45,19 @@
         credentials: 'same-origin',
       });
       clearTimeout(t);
-      if (!res.ok) return false;
+      if (res.status === 401) {
+        // Revocado o token inválido: borrar credenciales locales para forzar reactivación.
+        await WorkforceDB.clearAuth();
+        await WorkforceDB.setMeta('bootstrap', { id: 'bootstrap', value: null });
+        return { ok: false, code: 'device_revoked', status: 401 };
+      }
+      if (!res.ok) return { ok: false, code: 'http_error', status: res.status };
       const data = await res.json();
       await WorkforceDB.setMeta('last_server_time', { id: 'last_server_time', value: data.server_time });
       await WorkforceDB.setMeta('bootstrap', { id: 'bootstrap', value: data });
-      return data;
+      return { ok: true, data };
     } catch (e) {
-      return false;
+      return { ok: false, code: 'offline' };
     }
   }
 
@@ -81,6 +91,7 @@
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
         await WorkforceDB.clearAuth();
+        await WorkforceDB.setMeta('bootstrap', { id: 'bootstrap', value: null });
         return { ok: false, code: 'device_revoked', data };
       }
       if (!res.ok || !data.ok) {
@@ -101,11 +112,13 @@
   function startPeriodic(ms, cb) {
     stopPeriodic();
     timer = setInterval(async () => {
-      const online = await probeOnline();
-      if (online) {
+      const probe = await probeOnline();
+      if (probe.ok) {
         const r = await syncPending();
-        if (cb) cb(r, online);
-      } else if (cb) cb(null, false);
+        if (cb) cb(r, probe.data, probe);
+      } else if (cb) {
+        cb(null, false, probe);
+      }
     }, ms || 60000);
   }
 

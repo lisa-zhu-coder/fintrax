@@ -184,6 +184,20 @@ class WorkforceFoundationTest extends TestCase
         ])->assertStatus(401);
     }
 
+    public function test_revoked_device_cannot_bootstrap(): void
+    {
+        $this->withToken($this->token)
+            ->getJson('/api/workforce/terminal/bootstrap')
+            ->assertOk();
+
+        app(DeviceAuthService::class)->revoke($this->device);
+
+        $this->withToken($this->token)
+            ->getJson('/api/workforce/terminal/bootstrap')
+            ->assertStatus(401)
+            ->assertJsonPath('code', 'device_unauthorized');
+    }
+
     public function test_wrong_pin_does_not_reveal_employee(): void
     {
         $this->withToken($this->token)->postJson('/api/workforce/punches', [

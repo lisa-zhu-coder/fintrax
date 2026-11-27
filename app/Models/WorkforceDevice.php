@@ -22,6 +22,7 @@ class WorkforceDevice extends Model
         'theme',
         'status',
         'activation_code_hash',
+        'activation_code_encrypted',
         'activation_expires_at',
         'activation_used_at',
         'token_hash',
@@ -49,6 +50,7 @@ class WorkforceDevice extends Model
 
     protected $hidden = [
         'activation_code_hash',
+        'activation_code_encrypted',
         'token_hash',
     ];
 

@@ -60,4 +60,17 @@ class DeviceAdminController extends Controller
 
         return response()->json(['ok' => true, 'message' => 'Dispositivo revocado.']);
     }
+
+    public function destroy(int $device): JsonResponse
+    {
+        $model = WorkforceDevice::withoutGlobalScopes()->findOrFail($device);
+        $user = Auth::user();
+        if (! $user->canAccessStore((int) $model->store_id) && ! $user->isAdmin() && ! $user->isSuperAdmin()) {
+            abort(403);
+        }
+
+        $this->devices->removeFromList($model, Auth::id());
+
+        return response()->json(['ok' => true, 'message' => 'Terminal eliminado del listado.']);
+    }
 }

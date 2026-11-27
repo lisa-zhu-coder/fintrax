@@ -113,6 +113,32 @@ class TemporaryContractChangeTest extends TestCase
         $this->assertSame(36.0, $svc->weeklyHoursFor($employee, CarbonImmutable::parse('2027-01-01')));
         $this->assertSame(36.0, $svc->weeklyHoursFor($employee, CarbonImmutable::parse('2027-06-01')));
 
+        $this->assertSame('36', $svc->contractHoursLabelForRange(
+            $employee,
+            CarbonImmutable::parse('2026-11-23'),
+            CarbonImmutable::parse('2026-11-29'),
+        ));
+        $this->assertSame('40', $svc->contractHoursLabelForRange(
+            $employee,
+            CarbonImmutable::parse('2026-12-07'),
+            CarbonImmutable::parse('2026-12-13'),
+        ));
+        $this->assertSame('36', $svc->contractHoursLabelForRange(
+            $employee,
+            CarbonImmutable::parse('2027-01-04'),
+            CarbonImmutable::parse('2027-01-10'),
+        ));
+        $this->assertSame('36 / 40', $svc->contractHoursLabelForRange(
+            $employee,
+            CarbonImmutable::parse('2026-11-30'),
+            CarbonImmutable::parse('2026-12-06'),
+        ));
+        $this->assertSame('40 / 36', $svc->contractHoursLabelForRange(
+            $employee,
+            CarbonImmutable::parse('2026-12-28'),
+            CarbonImmutable::parse('2027-01-03'),
+        ));
+
         // employees.hours no se reescribe (compatibilidad / sin sync silenciosa).
         $this->assertSame(36.0, (float) $employee->fresh()->hours);
 
@@ -373,6 +399,49 @@ class TemporaryContractChangeTest extends TestCase
             ->assertSee('Ver cambio')
             ->assertSee('Historial de jornada')
             ->assertDontSee('+ Programar cambio temporal');
+    }
+
+    public function test_show_page_surfaces_scheduled_and_active_temporary_change(): void
+    {
+        [$user, $employee, , $p40, $svc] = $this->seedHabitual36();
+
+        $svc->assignTemporaryChange($user, $employee, [
+            'contract_profile_id' => $p40->id,
+            'valid_from' => '2099-03-01',
+            'valid_to' => '2099-03-31',
+            'reason' => 'Campaña de Navidad',
+        ]);
+
+        $this->actingAs($user)
+            ->withSession(['company_id' => $this->company->id])
+            ->get(route('employees.show', $employee))
+            ->assertOk()
+            ->assertSee('Contrato y jornada')
+            ->assertSee('Campaña de Navidad')
+            ->assertSee('Programado')
+            ->assertSee('01/03/2099')
+            ->assertSee('31/03/2099')
+            ->assertSee('Retorno a 36 h el 01/04/2099')
+            ->assertSee('Ver o gestionar cambio')
+            ->assertSee('Consultar cambios anteriores');
+
+        $frozen = CarbonImmutable::parse('2099-03-15 12:00:00', 'Europe/Madrid');
+        \Carbon\Carbon::setTestNow($frozen);
+        CarbonImmutable::setTestNow($frozen);
+        try {
+            $this->actingAs($user)
+                ->withSession(['company_id' => $this->company->id])
+                ->get(route('employees.show', $employee))
+                ->assertOk()
+                ->assertSee('Jornada habitual')
+                ->assertSee('Jornada vigente ahora:')
+                ->assertSee('40 h/semana')
+                ->assertSee('Vigente')
+                ->assertSee('Retorno a 36 h el 01/04/2099');
+        } finally {
+            \Carbon\Carbon::setTestNow();
+            CarbonImmutable::setTestNow();
+        }
     }
 
     public function test_temporary_requires_stable_baseline(): void

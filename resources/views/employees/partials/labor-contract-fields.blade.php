@@ -24,12 +24,10 @@
     };
 
     $today = now()->startOfDay();
-    $openTemporary = $mode === 'edit'
-        ? $contractHistory->first(function ($row) use ($today) {
-            return $row->assignment_kind === \App\Models\WorkforceEmployeeContractAssignment::KIND_TEMPORARY
-                && ($row->valid_to === null || $row->valid_to->greaterThanOrEqualTo($today));
-        })
-        : null;
+    $openTemporary = $contractHistory->first(function ($row) use ($today) {
+        return $row->assignment_kind === \App\Models\WorkforceEmployeeContractAssignment::KIND_TEMPORARY
+            && ($row->valid_to === null || $row->valid_to->greaterThanOrEqualTo($today));
+    });
     $returnForOpen = $openTemporary
         ? $contractHistory->first(fn ($row) => $row->change_group === $openTemporary->change_group
             && $row->assignment_kind === \App\Models\WorkforceEmployeeContractAssignment::KIND_RETURN)

@@ -219,6 +219,63 @@ final class ContractProfileService
     }
 
     /**
+     * Horas semanales efectivas distintas en [from, to], en orden de aparición.
+     * Útil cuando un cambio temporal empieza o termina a mitad de semana.
+     *
+     * @return list<float>
+     */
+    public function weeklyHoursAcross(Employee $employee, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $from = $from->startOfDay();
+        $to = $to->startOfDay();
+        if ($to->lt($from)) {
+            [$from, $to] = [$to, $from];
+        }
+
+        $hours = [];
+        $seen = [];
+        for ($day = $from; $day->lte($to); $day = $day->addDay()) {
+            $value = $this->weeklyHoursFor($employee, $day);
+            if ($value === null) {
+                continue;
+            }
+            $key = number_format($value, 2, '.', '');
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $hours[] = $value;
+        }
+
+        return $hours;
+    }
+
+    /**
+     * Texto de jornada contractual para el calendario (sin el prefijo «Contrato»).
+     * Una sola vigencia → «40»; cambio a mitad de periodo → «36 / 40».
+     */
+    public function contractHoursLabelForRange(Employee $employee, CarbonImmutable $from, CarbonImmutable $to): string
+    {
+        $hours = $this->weeklyHoursAcross($employee, $from, $to);
+        if ($hours === []) {
+            $fallback = (float) ($employee->hours ?? 0);
+
+            return $this->formatWeeklyHours($fallback);
+        }
+
+        return implode(' / ', array_map(fn (float $h) => $this->formatWeeklyHours($h), $hours));
+    }
+
+    private function formatWeeklyHours(float $hours): string
+    {
+        if (abs($hours - round($hours)) < 0.0001) {
+            return (string) (int) round($hours);
+        }
+
+        return rtrim(rtrim(number_format($hours, 1, '.', ''), '0'), '.');
+    }
+
+    /**
      * Horas contractuales del día civil, solo si el perfil vigente tiene distribución fija.
      * Devuelve null cuando la comparación diaria debe diferirse al período (sin ÷5).
      * Un override semanal sin distribución también difiere (null).

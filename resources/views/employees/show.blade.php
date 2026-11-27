@@ -105,6 +105,51 @@
                     'perfil' => 'del perfil',
                     'ficha' => 'de la ficha',
                 ];
+                $fmtShowHours = function ($value) {
+                    if ($value === null || $value === '') {
+                        return null;
+                    }
+
+                    return rtrim(rtrim(number_format((float) $value, 2, '.', ''), '0'), '.');
+                };
+                $showToday = now()->startOfDay();
+                $openTemporary = $contractHistory->first(function ($row) use ($showToday) {
+                    return $row->assignment_kind === \App\Models\WorkforceEmployeeContractAssignment::KIND_TEMPORARY
+                        && ($row->valid_to === null || $row->valid_to->greaterThanOrEqualTo($showToday));
+                });
+                $returnForOpen = $openTemporary
+                    ? $contractHistory->first(fn ($row) => $row->change_group === $openTemporary->change_group
+                        && $row->assignment_kind === \App\Models\WorkforceEmployeeContractAssignment::KIND_RETURN)
+                    : null;
+                $habitualAssignment = $returnForOpen
+                    ?? ($currentContract && ! $currentContract->isTemporary() ? $currentContract : null)
+                    ?? $contractHistory->first(fn ($row) => ! $row->isTemporary() && ! $row->isReturn());
+                $habitualHours = $habitualAssignment?->weekly_hours_override
+                    ?? $habitualAssignment?->profile?->weekly_hours
+                    ?? $employee->hours;
+                $tempHours = $openTemporary?->effectiveWeeklyHours();
+                $tempIsActive = (bool) ($openTemporary
+                    && $openTemporary->valid_from
+                    && $openTemporary->valid_from->lessThanOrEqualTo($showToday)
+                    && ($openTemporary->valid_to === null || $openTemporary->valid_to->greaterThanOrEqualTo($showToday)));
+                $tempIsScheduled = (bool) ($openTemporary && $openTemporary->valid_from && $openTemporary->valid_from->greaterThan($showToday));
+                $returnDate = $returnForOpen?->valid_from;
+                $tempTitle = trim((string) ($openTemporary?->notes ?: ''));
+                if ($tempTitle === '' || $tempTitle === 'Cambio temporal de jornada') {
+                    $tempTitle = ($fmtShowHours($tempHours) ?? '—').' h/semana';
+                }
+                $displayProfile = $tempIsActive
+                    ? ($habitualAssignment?->profile?->name ?? 'Jornada manual')
+                    : ($currentContract?->profile?->name ?? 'Jornada manual');
+                $displayHours = $tempIsActive ? $habitualHours : $effectiveWeeklyHours;
+                $displayValidFrom = $tempIsActive
+                    ? ($habitualAssignment?->valid_from ?? $currentContract?->valid_from)
+                    : $currentContract?->valid_from;
+                $displayHoursOrigin = $tempIsActive
+                    ? ($habitualAssignment?->weekly_hours_override !== null
+                        ? 'personalizadas'
+                        : ($habitualAssignment?->profile?->weekly_hours !== null ? 'perfil' : 'ficha'))
+                    : $hoursOrigin;
             @endphp
             <div class="rounded-xl border-2 border-emerald-100 dark:border-emerald-900/40 bg-emerald-50/30 dark:bg-emerald-900/10 p-4 ring-1 ring-emerald-100 dark:ring-emerald-900/30" id="informacion-laboral">
                 <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -152,19 +197,19 @@
                     <p class="text-xs font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-200">Contrato y jornada</p>
                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
-                            <span class="text-xs font-semibold text-slate-500">Tipo de jornada</span>
+                            <span class="text-xs font-semibold text-slate-500">{{ $tempIsActive ? 'Jornada habitual' : 'Tipo de jornada' }}</span>
                             <div class="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                {{ $currentContract?->profile?->name ?? 'Jornada manual' }}
+                                {{ $displayProfile }}
                             </div>
                         </div>
                         <div>
-                            <span class="text-xs font-semibold text-slate-500">Jornada contratada</span>
+                            <span class="text-xs font-semibold text-slate-500">{{ $tempIsActive ? 'Horas habituales' : 'Jornada contratada' }}</span>
                             <div class="mt-1 text-sm text-slate-900 dark:text-slate-100">
-                                @if($effectiveWeeklyHours !== null)
-                                    {{ rtrim(rtrim(number_format((float) $effectiveWeeklyHours, 2, '.', ''), '0'), '.') }} horas semanales
-                                    @if($hoursOrigin === 'personalizadas')
+                                @if($displayHours !== null)
+                                    {{ $fmtShowHours($displayHours) }} horas semanales
+                                    @if($displayHoursOrigin === 'personalizadas')
                                         <span class="text-xs text-amber-700 dark:text-amber-300">(excepción)</span>
-                                    @elseif($hoursOrigin === 'perfil')
+                                    @elseif($displayHoursOrigin === 'perfil')
                                         <span class="text-xs text-slate-500">(del tipo de jornada)</span>
                                     @endif
                                 @else
@@ -175,16 +220,64 @@
                         <div>
                             <span class="text-xs font-semibold text-slate-500">Fecha de aplicación</span>
                             <div class="mt-1 text-sm text-slate-900 dark:text-slate-100">
-                                {{ $currentContract?->valid_from?->format('d/m/Y') ?? 'Sin historial registrado' }}
+                                {{ $displayValidFrom?->format('d/m/Y') ?? 'Sin historial registrado' }}
                             </div>
                         </div>
-                        @if($currentContract?->profile?->collective_agreement_ref)
+                        @if(($tempIsActive ? $habitualAssignment : $currentContract)?->profile?->collective_agreement_ref)
                         <div>
                             <span class="text-xs font-semibold text-slate-500">Convenio de referencia</span>
-                            <div class="mt-1 text-sm text-slate-900 dark:text-slate-100">{{ $currentContract->profile->collective_agreement_ref }}</div>
+                            <div class="mt-1 text-sm text-slate-900 dark:text-slate-100">{{ ($tempIsActive ? $habitualAssignment : $currentContract)->profile->collective_agreement_ref }}</div>
                         </div>
                         @endif
                     </div>
+
+                    @if($tempIsActive)
+                        <div class="rounded-lg border border-amber-200/70 dark:border-amber-800/50 bg-amber-50/50 dark:bg-amber-900/15 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 space-y-0.5">
+                            <p>
+                                Jornada vigente ahora:
+                                <span class="font-semibold text-amber-800 dark:text-amber-200">{{ $fmtShowHours($tempHours) ?? '—' }} h/semana</span>
+                                @if($openTemporary?->profile?->name)
+                                    <span class="text-slate-500 dark:text-slate-400">· {{ $openTemporary->profile->name }}</span>
+                                @endif
+                            </p>
+                            @if($returnDate)
+                                <p class="text-slate-500 dark:text-slate-400">
+                                    Retorno a {{ $fmtShowHours($habitualHours) ?? '—' }} h el {{ $returnDate->format('d/m/Y') }}
+                                </p>
+                            @endif
+                        </div>
+                    @endif
+
+                    @if($openTemporary)
+                        <div class="rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50/80 dark:bg-slate-900/30 px-3 py-2 space-y-0.5">
+                            <p class="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                {{ $tempTitle }}
+                                @if($tempHours !== null && ! str_contains($tempTitle, (string) ($fmtShowHours($tempHours) ?? '')))
+                                    <span class="font-normal text-slate-600 dark:text-slate-300">— {{ $fmtShowHours($tempHours) }} h/semana</span>
+                                @endif
+                                @if($tempIsScheduled)
+                                    <span class="ml-1 inline-flex rounded-full bg-slate-200/80 dark:bg-slate-700 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">Programado</span>
+                                @elseif($tempIsActive)
+                                    <span class="ml-1 inline-flex rounded-full bg-amber-100 dark:bg-amber-900/40 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-200">Vigente</span>
+                                @endif
+                            </p>
+                            <p class="text-[11px] text-slate-600 dark:text-slate-300">
+                                Del {{ $openTemporary->valid_from?->format('d/m/Y') }}
+                                al {{ $openTemporary->valid_to?->format('d/m/Y') ?? '—' }}
+                                @if($returnDate)
+                                    · Retorno a {{ $fmtShowHours($habitualHours) ?? '—' }} h el {{ $returnDate->format('d/m/Y') }}
+                                @endif
+                            </p>
+                            @if(auth()->user()->hasPermission('hr.employees.configure') || auth()->user()->hasPermission('hr.employees.edit'))
+                                <p class="pt-0.5">
+                                    <a href="{{ route('employees.edit', ['employee' => $employee, 'temp_detail' => 1]) }}#labor-contract-block"
+                                       class="text-[11px] font-semibold text-[#1F8F84] hover:underline">
+                                        Ver o gestionar cambio
+                                    </a>
+                                </p>
+                            @endif
+                        </div>
+                    @endif
 
                     @if(($contractHistory ?? collect())->isNotEmpty())
                         <details class="pt-1 border-t border-emerald-100 dark:border-emerald-900/40">

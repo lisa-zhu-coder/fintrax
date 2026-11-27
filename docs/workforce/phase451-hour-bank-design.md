@@ -1,6 +1,6 @@
 # Fase 4.5.1 — Diseño: Bolsa de horas
 
-Estado: **diseño pendiente de aprobación**. No implementado.
+Estado: **aprobado e implementado** (ver `phase451-hour-bank.md`).
 
 Fuente de entrada: decisiones de **4.4.4** (`workforce_additional_hour_decisions` con `authorized_seconds > 0`).  
 No reutiliza ni sustituye el módulo legacy `overtime_records`.

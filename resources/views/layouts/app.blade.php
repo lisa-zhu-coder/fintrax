@@ -676,7 +676,7 @@
                     'hr.employees.view_own', 'hr.employees.view_store',
                     'hr.overtime.view_own', 'hr.overtime.view_store',
                     'hr.payroll.view', 'hr.payroll.upload', 'hr.payroll.send', 'hr.payroll.delete',
-                    'hr.vacations.view', 'hr.workforce_devices.manage', 'hr.workforce_punches.view', 'hr.workforce_schedules.view', 'hr.workforce_validations.view', 'hr.workforce_additional_hours.view',
+                    'hr.vacations.view', 'hr.workforce_devices.manage', 'hr.workforce_punches.view', 'hr.workforce_schedules.view', 'hr.workforce_validations.view', 'hr.workforce_additional_hours.view', 'hr.workforce_hour_bank.view',
                 ]))
                 {{-- RR.HH. (desplegable) --}}
                 <div>
@@ -699,20 +699,20 @@
                             <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 13.255A23.93 23.93 0 0112 15c-3.18 0-6.19-.7-8.9-1.98"/><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M16 4V2a2 2 0 00-2-2h-4a2 2 0 00-2 2v2"/></svg>
                             <span class="sidebar-submenu-text">Empleados</span></a>
                         @endif
-                        @if(auth()->user()->hasAnyPermission(['hr.overtime.view_own', 'hr.overtime.view_store']))
-                        <a href="{{ route('overtime.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('overtime.*') && !request()->routeIs('overtime-settings.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
-                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
-                            <span class="sidebar-submenu-text">Horas extras</span></a>
+                        @if(auth()->user()->hasPermission('hr.workforce_schedules.view'))
+                        <a href="{{ route('workforce.schedules.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.schedules.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
+                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                            <span class="sidebar-submenu-text">Horarios y turnos</span></a>
                         @endif
-                        @if(auth()->user()->hasPermission('hr.workforce_validations.view'))
-                        <a href="{{ route('workforce.monthly-balances.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.monthly-balances.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
-                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-4"/><path d="M12 15V8"/><path d="M16 15v-6"/></svg>
-                            <span class="sidebar-submenu-text">Balance mensual</span></a>
+                        @if(auth()->user()->hasAnyPermission(['hr.workforce_validations.view', 'hr.workforce_punches.view']))
+                        <a href="{{ route('workforce.time-control') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.validations.*') || request()->routeIs('workforce.workdays.*') || request()->routeIs('workforce.corrections.*') || request()->routeIs('workforce.time-control*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
+                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                            <span class="sidebar-submenu-text">Control horario</span></a>
                         @endif
-                        @if(auth()->user()->hasPermission('hr.workforce_additional_hours.view'))
-                        <a href="{{ route('workforce.additional-hours.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.additional-hours.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
-                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/><path d="M16 4l2 2-2 2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                            <span class="sidebar-submenu-text">Horas adicionales</span></a>
+                        @if(auth()->user()->hasAnyPermission(['hr.workforce_hour_bank.view', 'hr.workforce_additional_hours.view']))
+                        <a href="{{ route('workforce.hour-bank.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.hour-bank.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
+                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h10"/><rect x="3" y="4" width="18" height="16" rx="2"/></svg>
+                            <span class="sidebar-submenu-text">Bolsa de horas</span></a>
                         @endif
                         @if(auth()->user()->hasPermission('hr.vacations.view'))
                         <a href="{{ route('vacations.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('vacations.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
@@ -723,16 +723,6 @@
                         <a href="{{ route('payroll.pending-send') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('payroll.*') || request()->routeIs('payrolls.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
                             <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
                             <span class="sidebar-submenu-text">Nóminas</span></a>
-                        @endif
-                        @if(auth()->user()->hasPermission('hr.workforce_schedules.view'))
-                        <a href="{{ route('workforce.schedules.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.schedules.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
-                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-                            <span class="sidebar-submenu-text">Horarios y turnos</span></a>
-                        @endif
-                        @if(auth()->user()->hasAnyPermission(['hr.workforce_validations.view', 'hr.workforce_punches.view']))
-                        <a href="{{ route('workforce.time-control') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.validations.*') || request()->routeIs('workforce.workdays.*') || request()->routeIs('workforce.corrections.*') || request()->routeIs('workforce.time-control*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
-                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                            <span class="sidebar-submenu-text">Control horario</span></a>
                         @endif
                     </div>
                 </div>

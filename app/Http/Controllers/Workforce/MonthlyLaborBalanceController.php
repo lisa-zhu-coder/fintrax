@@ -31,7 +31,7 @@ class MonthlyLaborBalanceController extends Controller
         $this->middleware('permission:hr.workforce_validations.reopen')->only(['reopen']);
     }
 
-    public function index(Request $request): View
+    public function index(Request $request): RedirectResponse
     {
         $companyId = (int) ($this->currentCompanyId() ?? 0);
         abort_unless($companyId > 0, 403);
@@ -41,7 +41,6 @@ class MonthlyLaborBalanceController extends Controller
             $month = CarbonImmutable::createFromFormat('Y-m', $monthInput, 'Europe/Madrid')->startOfMonth();
         } catch (\Throwable) {
             $month = CarbonImmutable::now('Europe/Madrid')->startOfMonth();
-            $monthInput = $month->format('Y-m');
         }
 
         $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
@@ -49,57 +48,7 @@ class MonthlyLaborBalanceController extends Controller
             $this->authorizeStoreAccess($storeId);
         }
 
-        $period = $this->balances->ensurePeriod($companyId, $month);
-        $period = $this->balances->refreshPeriodStatus($period);
-
-        $stores = Store::query()
-            ->where('company_id', $companyId)
-            ->orderBy('name')
-            ->get(['id', 'name']);
-
-        $rows = WorkforceMonthlyLaborBalance::query()
-            ->with(['employee:id,full_name'])
-            ->where('company_id', $companyId)
-            ->where('period_type', MonthlyLaborBalanceService::PERIOD_TYPE_CALENDAR_MONTH)
-            ->where('period_key', $month->format('Y-m'))
-            ->where('is_current', true)
-            ->orderBy('employee_id')
-            ->get();
-
-        if ($storeId) {
-            $rows = $rows->filter(function (WorkforceMonthlyLaborBalance $row) use ($storeId) {
-                $ids = collect($row->store_ids ?? [])->map(fn ($id) => (int) $id);
-
-                return $ids->contains($storeId);
-            })->values();
-        }
-
-        // Empleados sin balance aún (para listar huecos).
-        $coveredIds = $rows->pluck('employee_id')->all();
-        $missingEmployees = Employee::query()
-            ->where('company_id', $companyId)
-            ->when($storeId, fn ($q) => $q->whereHas('stores', fn ($s) => $s->where('stores.id', $storeId)))
-            ->when($coveredIds !== [], fn ($q) => $q->whereNotIn('id', $coveredIds))
-            ->orderBy('full_name')
-            ->limit(200)
-            ->get(['id', 'full_name']);
-
-        $storeNames = $stores->pluck('name', 'id');
-
-        return view('workforce.admin.monthly-balances.index', [
-            'month' => $month,
-            'monthInput' => $monthInput,
-            'period' => $period,
-            'rows' => $rows,
-            'missingEmployees' => $missingEmployees,
-            'stores' => $stores,
-            'storeId' => $storeId,
-            'storeNames' => $storeNames,
-            'blockingIncidents' => $this->periods->blockingIncidents($period),
-            'canRecalculate' => $request->user()->hasPermission('hr.workforce_validations.reconcile'),
-            'canClose' => $request->user()->hasPermission('hr.workforce_validations.reconcile'),
-            'canReopen' => $request->user()->hasPermission('hr.workforce_validations.reopen'),
-        ]);
+        return $this->redirectToTimeControl($month->format('Y-m'), $storeId);
     }
 
     public function show(Request $request, WorkforceMonthlyLaborBalance $balance): View
@@ -180,19 +129,11 @@ class MonthlyLaborBalanceController extends Controller
                 isset($data['store_id']) ? (int) $data['store_id'] : null,
             );
         } catch (ValidationException $e) {
-            return redirect()
-                ->route('workforce.monthly-balances.index', [
-                    'month' => $data['month'],
-                    'store_id' => $data['store_id'] ?? null,
-                ])
+            return $this->redirectToTimeControl($data['month'], isset($data['store_id']) ? (int) $data['store_id'] : null)
                 ->withErrors($e->errors());
         }
 
-        return redirect()
-            ->route('workforce.monthly-balances.index', [
-                'month' => $data['month'],
-                'store_id' => $data['store_id'] ?? null,
-            ])
+        return $this->redirectToTimeControl($data['month'], isset($data['store_id']) ? (int) $data['store_id'] : null)
             ->with('status', 'Se recalcularon '.count($rows).' balances del mes.');
     }
 
@@ -203,13 +144,11 @@ class MonthlyLaborBalanceController extends Controller
         try {
             $this->periods->close($period, $request->user());
         } catch (ValidationException $e) {
-            return redirect()
-                ->route('workforce.monthly-balances.index', ['month' => $period->period_key])
+            return $this->redirectToTimeControl((string) $period->period_key)
                 ->withErrors($e->errors());
         }
 
-        return redirect()
-            ->route('workforce.monthly-balances.index', ['month' => $period->period_key])
+        return $this->redirectToTimeControl((string) $period->period_key)
             ->with('status', 'Período cerrado. Los resultados quedan versionados y verificables.');
     }
 
@@ -224,13 +163,20 @@ class MonthlyLaborBalanceController extends Controller
         try {
             $this->periods->reopen($period, $request->user(), $data['reopen_reason']);
         } catch (ValidationException $e) {
-            return redirect()
-                ->route('workforce.monthly-balances.index', ['month' => $period->period_key])
+            return $this->redirectToTimeControl((string) $period->period_key)
                 ->withErrors($e->errors());
         }
 
-        return redirect()
-            ->route('workforce.monthly-balances.index', ['month' => $period->period_key])
-            ->with('status', 'Período reabierto con auditoría. Recalcule los balances afectados.');
+        return $this->redirectToTimeControl((string) $period->period_key)
+            ->with('status', 'Período reabierto con auditoría. El resultado del mes se actualizará al validar las jornadas.');
+    }
+
+    private function redirectToTimeControl(string $month, ?int $storeId = null): RedirectResponse
+    {
+        return redirect()->route('workforce.time-control.employees', array_filter([
+            'period' => 'month',
+            'month' => $month,
+            'store_id' => $storeId,
+        ], fn ($value) => $value !== null && $value !== ''));
     }
 }

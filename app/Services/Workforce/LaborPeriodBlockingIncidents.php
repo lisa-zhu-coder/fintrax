@@ -76,7 +76,12 @@ final class LaborPeriodBlockingIncidents
                 $byEmployee[$employeeId] = [
                     'employee_id' => $employeeId,
                     'name' => $this->employeeName($balance->employee, $employeeId),
-                    'url' => route('workforce.monthly-balances.show', $balance),
+                    'url' => route('workforce.time-control.employees', array_filter([
+                        'employee_id' => $employeeId,
+                        'period' => 'month',
+                        'month' => $period->period_key,
+                        'store_id' => collect($balance->store_ids ?? [])->map(fn ($id) => (int) $id)->first() ?: null,
+                    ])),
                     'balance_id' => (int) $balance->id,
                     'issues' => [],
                 ];

@@ -7,6 +7,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Models\Store;
 use App\Models\WorkforceDailyLaborResult;
+use App\Models\User;
+use App\Services\Workforce\LaborPeriodCloseService;
+use App\Services\Workforce\MonthlyLaborBalanceService;
 use App\Services\Workforce\SchedulePlanService;
 use App\Services\Workforce\WorkdayValidationAssembler;
 use App\Support\Workforce\TimeControlNav;
@@ -174,7 +177,34 @@ class TimeControlEmployeesController extends Controller
             'csrf' => csrf_token(),
             'focusWorkdayId' => null,
             'activeTab' => TimeControlNav::TAB_EMPLEADOS,
+            'monthStatus' => $this->monthStatus(
+                (int) $store->company_id,
+                $employeeId > 0 ? $employeeId : null,
+                $monthAnchor,
+                $request->user(),
+            ),
         ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function monthStatus(int $companyId, ?int $employeeId, CarbonImmutable $month, ?User $user): array
+    {
+        $balances = app(MonthlyLaborBalanceService::class);
+        $periods = app(LaborPeriodCloseService::class);
+        $period = $balances->refreshPeriodStatus($balances->ensurePeriod($companyId, $month));
+        $balance = $employeeId
+            ? $balances->currentFor($companyId, $employeeId, $month->format('Y-m'))
+            : null;
+
+        return [
+            'period' => $period,
+            'balance' => $balance,
+            'incidents' => $periods->blockingIncidents($period),
+            'canClose' => (bool) $user?->hasPermission('hr.workforce_validations.reconcile'),
+            'canReopen' => (bool) $user?->hasPermission('hr.workforce_validations.reopen'),
+        ];
     }
 
     /**

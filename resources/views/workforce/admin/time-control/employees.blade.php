@@ -101,6 +101,8 @@
         </div>
     </div>
 
+    @include('workforce.admin.time-control._month_status', ['monthStatus' => $monthStatus ?? null])
+
     <div class="flex flex-col gap-2 lg:flex-row lg:items-start">
         <aside class="lg:w-56 shrink-0 rounded-xl bg-white dark:bg-slate-800 ring-1 ring-slate-200/80 dark:ring-slate-700 overflow-hidden" aria-label="Empleados">
             <form method="GET" class="p-2 border-b border-slate-100 dark:border-slate-700">

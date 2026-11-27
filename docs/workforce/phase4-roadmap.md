@@ -12,8 +12,10 @@ Documento de dependencias entre etapas. **Fases 4.1, 4.2 y 4.3 implementadas.**
 | 4.3.8 | Validación / conciliación de jornadas | Implementada (Planificado vs Fichado vs Validado; matching determinista; snapshot `plan_version`; reopen tras corrección/republish) |
 | 4.4.1–4.4.3 | Políticas, cálculo diario y balances mensuales | Implementada |
 | 4.4.4 | Detección y autorización humana de horas adicionales | Validada (cierre local 2026-11-27; ver `phase444-validation-report.md`) |
-| 4.5.1 | Bolsa de horas (diseño) | Diseño pendiente de aprobación (`phase451-hour-bank-design.md`) |
-| 4.5 | Bolsa, compensaciones y liquidaciones | Pendiente de implementación |
+| 4.5.1 | Bolsa de horas (ledger + UI) | Implementada (`phase451-hour-bank.md`) |
+| 4.5.2 | Compensación desde horarios | Implementada (`phase452-schedule-compensation.md`) |
+| 4.5.3 | Pago de horas en Sueldos | Implementada; la migración queda pendiente en la base habitual |
+| 4.5 | Bolsa, compensaciones y liquidaciones | Implementada en local |
 
 ## Estructuras ya preparadas (sin UI/CRUD)
 

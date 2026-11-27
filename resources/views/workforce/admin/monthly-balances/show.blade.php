@@ -52,7 +52,8 @@
         </div>
     @endif
 
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    @php $compensatedBank = (int) data_get($balance->inputs_snapshot, 'compensated_bank_seconds', 0); @endphp
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <div class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
             <p class="text-xs text-slate-500 dark:text-slate-400">Obligación contractual</p>
             <p class="mt-1 text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
@@ -70,6 +71,10 @@
         <div class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
             <p class="text-xs text-slate-500 dark:text-slate-400">Cobertura ausencias</p>
             <p class="mt-1 text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ WorkforceMonthlyLaborBalance::formatSeconds($balance->absence_coverage_seconds) }}</p>
+        </div>
+        <div class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
+            <p class="text-xs text-slate-500 dark:text-slate-400">Compensadas (bolsa)</p>
+            <p class="mt-1 text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">{{ WorkforceMonthlyLaborBalance::formatSeconds($compensatedBank) }}</p>
         </div>
         <div class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-teal-100 dark:ring-teal-800 bg-teal-50/50 dark:bg-teal-900/20">
             <p class="text-xs text-teal-700 dark:text-teal-300">Diferencia contractual (informativa)</p>

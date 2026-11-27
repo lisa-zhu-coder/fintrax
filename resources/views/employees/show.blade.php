@@ -340,7 +340,7 @@
             <!-- Información Financiera -->
             @php
                 $canViewSalary = auth()->user()->hasPermission('hr.employees.view_salary_store') || (auth()->user()->hasPermission('hr.employees.view_salary_own') && $employee->user_id === auth()->id());
-                $hasFinancialInfo = $employee->social_security || $employee->iban || ($canViewSalary && ($employee->gross_salary || $employee->net_salary));
+                $hasFinancialInfo = $employee->social_security || $employee->iban || ($canViewSalary && ($employee->gross_salary || $employee->net_salary || $employee->additional_hour_rate));
             @endphp
             @if($hasFinancialInfo)
             <div class="rounded-xl border-2 border-amber-100 bg-amber-50/30 p-4 ring-1 ring-amber-100">
@@ -368,6 +368,12 @@
                     <div>
                         <span class="text-xs font-semibold text-slate-500">Salario neto mensual</span>
                         <div class="mt-1 text-sm font-semibold text-slate-900">{{ number_format($employee->net_salary, 2, ',', '.') }} €</div>
+                    </div>
+                    @endif
+                    @if($canViewSalary && $employee->additional_hour_rate)
+                    <div>
+                        <span class="text-xs font-semibold text-slate-500">Precio por hora adicional</span>
+                        <div class="mt-1 text-sm font-semibold text-slate-900">{{ number_format($employee->additional_hour_rate, 2, ',', '.') }} €</div>
                     </div>
                     @endif
                 </div>

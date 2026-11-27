@@ -110,6 +110,7 @@
                         <option value="cartera" {{ request('source') === 'cartera' ? 'selected' : '' }}>Cartera</option>
                         <option value="conciliacion_bancaria" {{ request('source') === 'conciliacion_bancaria' ? 'selected' : '' }}>Conciliación bancaria</option>
                         <option value="factura" {{ request('source') === 'factura' ? 'selected' : '' }}>Factura</option>
+                        <option value="hour_settlement" {{ request('source') === 'hour_settlement' ? 'selected' : '' }}>Pago de horas</option>
                     </select>
                 </label>
                 
@@ -314,6 +315,7 @@
                                         'gasto_manual' => 'Gasto manual',
                                         'conciliacion_bancaria' => 'Conciliación bancaria',
                                         'factura' => 'Factura',
+                                        'hour_settlement' => 'Pago de horas',
                                     ];
                                     $procedencia = $procedenciaLabels[$source] ?? '—';
                                     if ($procedencia === '—' && $entry->notes) {
@@ -338,6 +340,7 @@
                                         'conciliacion_bancaria' => 'bg-blue-100 text-blue-700',
                                         'factura' => 'bg-slate-100 text-slate-700',
                                         'gasto_manual' => 'bg-slate-100 text-slate-700',
+                                        'hour_settlement' => 'bg-emerald-100 text-emerald-700',
                                         default => 'bg-slate-100 text-slate-700',
                                     };
                                 @endphp

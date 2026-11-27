@@ -239,6 +239,7 @@ class EmployeeController extends Controller
                 'iban' => 'nullable|string|max:255',
                 'gross_salary' => 'nullable|numeric|min:0',
                 'net_salary' => 'nullable|numeric|min:0',
+                'additional_hour_rate' => 'nullable|numeric|min:0.01',
                 'shirt_size' => 'nullable|string|max:50',
                 'blazer_size' => 'nullable|string|max:50',
                 'pants_size' => 'nullable|string|max:50',
@@ -268,7 +269,7 @@ class EmployeeController extends Controller
             }
 
             // MySQL no acepta '' en columnas decimal: convertir vacíos a null
-            foreach (['gross_salary', 'net_salary'] as $key) {
+            foreach (['gross_salary', 'net_salary', 'additional_hour_rate'] as $key) {
                 if (isset($validated[$key]) && $validated[$key] === '') {
                     $validated[$key] = null;
                 }
@@ -313,7 +314,7 @@ class EmployeeController extends Controller
 
             // Solo permitir salarios si el usuario tiene permiso (en creación solo view_salary_store)
             if (! $user->hasPermission('hr.employees.view_salary_store')) {
-                unset($validated['gross_salary'], $validated['net_salary']);
+                unset($validated['gross_salary'], $validated['net_salary'], $validated['additional_hour_rate']);
             }
 
             $employee = DB::transaction(function () use ($validated, $storeIds, $contractPayload, $request) {
@@ -898,6 +899,7 @@ class EmployeeController extends Controller
                 'iban' => 'nullable|string|max:255',
                 'gross_salary' => 'nullable|numeric|min:0',
                 'net_salary' => 'nullable|numeric|min:0',
+                'additional_hour_rate' => 'nullable|numeric|min:0.01',
                 'shirt_size' => 'nullable|string|max:50',
                 'blazer_size' => 'nullable|string|max:50',
                 'pants_size' => 'nullable|string|max:50',
@@ -938,7 +940,7 @@ class EmployeeController extends Controller
             }
 
             // MySQL no acepta '' en columnas decimal: convertir vacíos a null
-            foreach (['gross_salary', 'net_salary'] as $key) {
+            foreach (['gross_salary', 'net_salary', 'additional_hour_rate'] as $key) {
                 if (isset($validated[$key]) && $validated[$key] === '') {
                     $validated[$key] = null;
                 }
@@ -970,7 +972,7 @@ class EmployeeController extends Controller
             $canSetSalary = $user->hasPermission('hr.employees.view_salary_store')
                 || ($user->hasPermission('hr.employees.view_salary_own') && $employee->user_id === $user->id);
             if (! $canSetSalary) {
-                unset($validated['gross_salary'], $validated['net_salary']);
+                unset($validated['gross_salary'], $validated['net_salary'], $validated['additional_hour_rate']);
             }
 
             $storeIds = $validated['store_ids'];

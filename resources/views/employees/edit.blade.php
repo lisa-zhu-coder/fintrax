@@ -189,6 +189,11 @@
                         <span class="text-xs font-semibold text-slate-700">Salario neto aproximado mensual (€)</span>
                         <input type="number" name="net_salary" step="0.01" min="0" value="{{ old('net_salary', $employee->net_salary) }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
                     </label>
+                    <label class="block md:col-span-2">
+                        <span class="text-xs font-semibold text-slate-700">Precio por hora adicional (€)</span>
+                        <input type="number" name="additional_hour_rate" step="0.01" min="0.01" value="{{ old('additional_hour_rate', $employee->additional_hour_rate) }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
+                        <span class="mt-1 block text-xs text-slate-500">Opcional. No modifica el salario. Los pagos ya guardados conservan su precio.</span>
+                    </label>
                     @endif
                 </div>
             </div>

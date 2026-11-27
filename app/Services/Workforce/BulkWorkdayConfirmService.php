@@ -22,6 +22,7 @@ final class BulkWorkdayConfirmService
         private readonly WorkdayValidationAssembler $assembler,
         private readonly WorkdayValidationService $validations,
         private readonly WorkdayShiftMatchingService $matching,
+        private readonly MonthlyLaborBalanceRefresher $monthlyRefresh,
     ) {
     }
 
@@ -141,7 +142,8 @@ final class BulkWorkdayConfirmService
             }
         }
 
-        return DB::transaction(function () use ($actor, $companyId, $storeId, $itemsReady, $itemsManual, $manualReason, $confirmOnlyValid) {
+        return $this->monthlyRefresh->runBatched(function () use ($actor, $companyId, $storeId, $itemsReady, $itemsManual, $manualReason, $confirmOnlyValid) {
+            return DB::transaction(function () use ($actor, $companyId, $storeId, $itemsReady, $itemsManual, $manualReason, $confirmOnlyValid) {
             $confirmed = [];
             $excluded = [];
 
@@ -259,6 +261,7 @@ final class BulkWorkdayConfirmService
                 'confirmed' => $confirmed,
                 'excluded' => $excluded,
             ];
+            });
         });
     }
 

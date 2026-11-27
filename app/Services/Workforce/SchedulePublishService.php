@@ -19,6 +19,7 @@ final class SchedulePublishService
     public function __construct(
         private readonly SchedulePlanService $plans,
         private readonly ScheduleVersionDiffService $diff,
+        private readonly ScheduleCompensationService $compensations,
     ) {}
 
     public function publish(
@@ -26,6 +27,7 @@ final class SchedulePublishService
         User $actor,
         ?string $notes = null,
         ?string $batchId = null,
+        array $compensationDecisions = [],
     ): WorkforceSchedulePlanVersion {
         $draft->loadMissing('plan');
         $plan = $draft->plan;
@@ -38,7 +40,9 @@ final class SchedulePublishService
             [$weekStart],
             $actor,
             $batchId,
-            notes: $notes,
+            [],
+            $notes,
+            $compensationDecisions,
         );
 
         return $result['published'][0];
@@ -49,10 +53,12 @@ final class SchedulePublishService
      *
      * @param  list<string>  $weekStarts  Fechas Y-m-d (cualquier día de la semana; se normaliza a lunes)
      * @param  array<string, string>  $expectedFingerprints  weekStart => fingerprint del draft en la revisión
+     * @param  array<string, string>  $compensationDecisions  "employeeId:weekStart" => accept|discard
      * @return array{
      *     batch_id: string,
      *     published: list<WorkforceSchedulePlanVersion>,
      *     weeks: list<string>,
+     *     compensations: list<array<string, mixed>>,
      * }
      */
     public function publishMany(
@@ -62,6 +68,7 @@ final class SchedulePublishService
         ?string $batchId = null,
         array $expectedFingerprints = [],
         ?string $notes = null,
+        array $compensationDecisions = [],
     ): array {
         $normalized = collect($weekStarts)
             ->map(fn ($d) => $this->plans->weekBounds(CarbonImmutable::parse($d, 'Europe/Madrid'))[0]->toDateString())
@@ -104,15 +111,27 @@ final class SchedulePublishService
                 'batch_id' => $batchId,
                 'published' => $existing->all(),
                 'weeks' => $existingWeeks,
+                'compensations' => [],
             ];
         }
 
-        return DB::transaction(function () use ($store, $normalized, $actor, $batchId, $expectedFingerprints, $notes) {
+        return DB::transaction(function () use (
+            $store,
+            $normalized,
+            $actor,
+            $batchId,
+            $expectedFingerprints,
+            $notes,
+            $compensationDecisions,
+        ) {
             $prepared = [];
+            $proposalWeeks = [];
+            $employees = $this->plans->employeesForStore($store);
+
             foreach ($normalized as $weekStart) {
                 $bundle = $this->plans->getOrCreateDraft($store, CarbonImmutable::parse($weekStart, 'Europe/Madrid'), $actor);
                 $plan = $bundle['plan'];
-                $draft = $bundle['draft']->load(['shifts.slots', 'absences', 'plan']);
+                $draft = $bundle['draft']->load(['shifts.slots', 'absences.type', 'plan']);
                 $published = $plan->publishedVersion();
                 $status = $this->diff->statusForVersions($draft, $published);
 
@@ -144,17 +163,46 @@ final class SchedulePublishService
                     throw ValidationException::withMessages(['weeks' => 'Solo se publica un borrador.']);
                 }
 
+                [$start, $end] = $this->plans->weekBounds(CarbonImmutable::parse($weekStart, 'Europe/Madrid'));
                 $prepared[] = compact('plan', 'draft', 'published', 'weekStart', 'fp');
+                $proposalWeeks[] = [
+                    'week_start' => $start->toDateString(),
+                    'week_end' => $end->toDateString(),
+                    'draft' => $draft,
+                    'employees' => $employees,
+                ];
             }
 
+            $proposals = $this->compensations->proposeForPublishBatch($store, $proposalWeeks);
+
             $publishedVersions = [];
+            $compensationResults = [];
             foreach ($prepared as $item) {
-                $publishedVersions[] = $this->publishOneInsideTransaction(
+                $publishedVersion = $this->publishOneInsideTransaction(
                     $item['draft'],
                     $actor,
                     $batchId,
                     $notes,
                 );
+                $publishedVersions[] = $publishedVersion;
+
+                $reservations = $this->compensations->applyOnPublish(
+                    $store,
+                    $publishedVersion,
+                    $item['weekStart'],
+                    $actor,
+                    $batchId,
+                    $compensationDecisions,
+                    $proposals,
+                );
+                foreach ($reservations as $reservation) {
+                    $compensationResults[] = [
+                        'employee_id' => (int) $reservation->employee_id,
+                        'week_start' => $item['weekStart'],
+                        'reservation_id' => (int) $reservation->id,
+                        'seconds' => (int) $reservation->seconds,
+                    ];
+                }
             }
 
             WorkforceAuditLog::create([
@@ -169,6 +217,7 @@ final class SchedulePublishService
                     'batch_id' => $batchId,
                     'weeks' => $normalized,
                     'published_version_ids' => collect($publishedVersions)->pluck('id')->all(),
+                    'compensations' => $compensationResults,
                 ],
                 'ip_address' => request()->ip(),
                 'user_agent' => request()->userAgent(),
@@ -178,6 +227,7 @@ final class SchedulePublishService
                 'batch_id' => $batchId,
                 'published' => $publishedVersions,
                 'weeks' => $normalized,
+                'compensations' => $compensationResults,
             ];
         });
     }
@@ -195,6 +245,7 @@ final class SchedulePublishService
      *     totals: array<string, int>,
      *     blocking_errors: list<string>,
      *     warnings: list<string>,
+     *     compensations: list<array<string, mixed>>,
      * }
      */
     public function review(Store $store, array $weekStarts, User $actor): array
@@ -218,6 +269,8 @@ final class SchedulePublishService
         $employees = [];
         $blocking = [];
         $warnings = [];
+        $proposalWeeks = [];
+        $storeEmployees = $this->plans->employeesForStore($store);
 
         foreach ($normalized as $weekStart) {
             [$start, $end] = $this->plans->weekBounds(CarbonImmutable::parse($weekStart, 'Europe/Madrid'));
@@ -259,9 +312,26 @@ final class SchedulePublishService
                 'diff' => $diff,
                 'publishable' => SchedulePlanUiStatus::isPublishable($status['status']),
             ];
+
+            $proposalWeeks[] = [
+                'week_start' => $start->toDateString(),
+                'week_end' => $end->toDateString(),
+                'draft' => $draft,
+                'employees' => $storeEmployees,
+            ];
         }
 
         $totals['employees_affected'] = count($employees);
+        $compensations = $this->compensations->proposeForPublishBatch($store, $proposalWeeks);
+        foreach ($compensations as $proposal) {
+            if (($proposal['status'] ?? '') === 'needs_review') {
+                $warnings[] = sprintf(
+                    '%s (%s): compensación pendiente de revisión.',
+                    $proposal['employee_name'] ?? 'Empleado',
+                    $proposal['week_start'] ?? '',
+                );
+            }
+        }
 
         $periodStart = $normalized->isEmpty()
             ? null
@@ -279,6 +349,7 @@ final class SchedulePublishService
             'totals' => $totals,
             'blocking_errors' => $blocking,
             'warnings' => $warnings,
+            'compensations' => $compensations,
         ];
     }
 

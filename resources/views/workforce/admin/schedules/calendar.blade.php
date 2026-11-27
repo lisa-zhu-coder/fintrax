@@ -212,7 +212,10 @@
                 </tr>
 
                 @foreach($employees as $employee)
-                    @php $sum = $summaries[$employee->id] ?? null; @endphp
+                    @php
+                        $sum = $summaries[$employee->id] ?? null;
+                        $comp = ($compensationProposals ?? collect())->get($employee->id);
+                    @endphp
                     <tr class="schedule-employee-row border-b border-slate-100 dark:border-slate-700 group" data-employee-id="{{ $employee->id }}" data-employee-name="{{ $employee->full_name }}">
                         <td class="sticky left-0 z-10 bg-white dark:bg-slate-800 px-2 py-3 group-hover:bg-slate-50 dark:group-hover:bg-slate-800/80">
                             <div class="flex items-start gap-1.5">
@@ -232,6 +235,14 @@
                                 <div class="min-w-0 flex-1">
                                     <div class="font-medium text-slate-900 dark:text-slate-100 truncate" title="{{ $employee->full_name }}">{{ $employee->full_name }}</div>
                                     <div class="text-[11px] text-slate-500">Contrato {{ $contractLabels[$employee->id] ?? number_format((float) ($employee->hours ?? 0), 0) }} h</div>
+                                    @if($comp && !empty($comp['message']))
+                                        <div class="mt-1 text-[10px] leading-snug {{ ($comp['status'] ?? '') === 'ready' ? 'text-[#1F8F84]' : (($comp['status'] ?? '') === 'needs_review' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500') }}"
+                                             title="{{ implode(' · ', $comp['ambiguity_reasons'] ?? []) }}">
+                                            {{ $comp['message'] }}
+                                        </div>
+                                    @elseif(($sum['uncovered_minutes'] ?? 0) > 0 && ($comp['bank_available_seconds'] ?? 0) === 0)
+                                        <div class="mt-1 text-[10px] text-slate-400">Déficit planificado sin saldo en bolsa</div>
+                                    @endif
                                 </div>
                             </div>
                         </td>
@@ -259,6 +270,17 @@
                         @endforeach
                         <td class="px-3 py-3 text-right">
                             <div class="tabular-nums font-semibold text-slate-800 dark:text-slate-100">{{ $fmtMin($sum['planned_work_minutes'] ?? 0) }}</div>
+                            @if(($sum['planned_delta_minutes'] ?? 0) > 0)
+                                <div class="text-[10px] tabular-nums text-slate-500 dark:text-slate-400" title="Diferencia prevista respecto al contrato. No está acreditada como hora trabajada.">
+                                    +{{ $fmtMin((int) $sum['planned_delta_minutes']) }} h previstas
+                                </div>
+                                <div class="text-[10px] text-slate-400">No acreditadas</div>
+                            @endif
+                            @if($comp && ($comp['proposed_seconds'] ?? 0) > 0)
+                                <div class="text-[10px] tabular-nums {{ ($comp['status'] ?? '') === 'ready' ? 'text-[#1F8F84]' : 'text-amber-700 dark:text-amber-300' }}">
+                                    Bolsa {{ number_format(($comp['proposed_seconds'] ?? 0) / 3600, 1) }} h
+                                </div>
+                            @endif
                             @if(($sum['unjustified_absence_count'] ?? 0) > 0)
                                 <div class="text-[10px] text-rose-600 dark:text-rose-400">
                                     {{ $sum['unjustified_absence_count'] === 1 ? '1 falta injustificada' : $sum['unjustified_absence_count'].' faltas injustificadas' }}
@@ -560,7 +582,7 @@
         </button>
     </div>
 
-    <dialog id="modal-publish-schedules" class="rounded-2xl p-0 w-full max-w-xl backdrop:bg-slate-900/40">
+    <dialog id="modal-publish-schedules" class="rounded-2xl p-0 w-full max-w-2xl backdrop:bg-slate-900/40">
         <div class="bg-white dark:bg-slate-800 flex flex-col max-h-[85vh]">
             <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700">
                 <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Publicar horarios</h2>
@@ -582,6 +604,7 @@
             </div>
             <div id="publish-step-review" class="hidden px-4 py-3 space-y-3 overflow-auto flex-1 text-sm">
                 <div id="publish-review-summary" class="space-y-2 text-slate-700 dark:text-slate-200"></div>
+                <div id="publish-review-compensations" class="hidden space-y-2"></div>
                 <div id="publish-review-errors" class="hidden rounded-xl bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 space-y-1"></div>
             </div>
             <div class="px-4 py-3 border-t border-slate-200 dark:border-slate-700 flex flex-wrap justify-end gap-2">

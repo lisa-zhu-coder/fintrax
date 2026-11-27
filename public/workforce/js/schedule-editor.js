@@ -3220,6 +3220,57 @@
       ).join('') +
       '</ul>';
 
+    const comps = publishReviewData.compensations || [];
+    const compBox = document.getElementById('publish-review-compensations');
+    if (compBox) {
+      if (!comps.length) {
+        compBox.classList.add('hidden');
+        compBox.innerHTML = '';
+      } else {
+        compBox.classList.remove('hidden');
+        const fmtH = (sec) => {
+          const h = (Number(sec) || 0) / 3600;
+          return (Math.round(h * 100) / 100).toString().replace(/\.0+$/, '').replace(/(\.\d)0$/, '$1');
+        };
+        compBox.innerHTML =
+          '<div class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 space-y-2">' +
+          '<p class="text-xs font-semibold text-slate-700 dark:text-slate-200">Compensaciones con bolsa de horas</p>' +
+          '<p class="text-[11px] text-slate-500">Se reservan al publicar. No se consumen hasta confirmar el disfrute.</p>' +
+          comps.map((c) => {
+            const key = escapeHtml(c.key || (String(c.employee_id) + ':' + String(c.week_start)));
+            const proposed = fmtH(c.proposed_seconds);
+            const status = c.status || '';
+            const canAccept = (c.proposed_seconds || 0) > 0 && (status === 'ready' || status === 'needs_review');
+            const defaultAccept = !!c.default_accept && canAccept;
+            const reasons = (c.ambiguity_reasons || []).join(' · ');
+            let statusLine = 'sin compensaciones';
+            if ((c.proposed_seconds || 0) > 0) {
+              statusLine = proposed + ' h de bolsa propuestas para compensar';
+              if (status === 'needs_review') statusLine += ' · pendiente de revisión';
+            } else if (status === 'insufficient') {
+              statusLine = 'déficit sin saldo suficiente';
+            } else if (status === 'blocked') {
+              statusLine = 'no aplicable automáticamente';
+            }
+            return (
+              '<div class="flex flex-wrap items-start gap-2 border-t border-slate-100 dark:border-slate-700 pt-2 first:border-0 first:pt-0">' +
+              '<div class="flex-1 min-w-[12rem]">' +
+              '<div class="text-sm font-medium text-slate-800 dark:text-slate-100">' + escapeHtml(c.employee_name || '') + '</div>' +
+              '<div class="text-[11px] text-slate-500">' + escapeHtml(c.week_start || '') + ' · ' + escapeHtml(statusLine) + '</div>' +
+              (reasons ? '<div class="text-[10px] text-amber-700 dark:text-amber-300 mt-0.5">' + escapeHtml(reasons) + '</div>' : '') +
+              '</div>' +
+              (canAccept
+                ? '<label class="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1F8F84]">' +
+                  '<input type="checkbox" class="publish-comp-cb rounded border-slate-300" data-comp-key="' + key + '" ' +
+                  (defaultAccept ? 'checked' : '') + '> Aceptar</label>'
+                : '<span class="text-[11px] text-slate-400">—</span>') +
+              '</div>'
+            );
+          }).join('') +
+          '</div>';
+      }
+    }
+
     const errBox = document.getElementById('publish-review-errors');
     const blocking = publishReviewData.blocking_errors || [];
     if (blocking.length) {
@@ -3233,6 +3284,22 @@
 
     showPublishStep('review');
   });
+
+  function collectCompensationDecisions() {
+    const decisions = {};
+    const comps = (publishReviewData && publishReviewData.compensations) || [];
+    comps.forEach((c) => {
+      const key = c.key || (String(c.employee_id) + ':' + String(c.week_start));
+      const canAccept = (c.proposed_seconds || 0) > 0 && (c.status === 'ready' || c.status === 'needs_review');
+      if (!canAccept) {
+        decisions[key] = 'discard';
+        return;
+      }
+      const cb = document.querySelector('.publish-comp-cb[data-comp-key="' + key + '"]');
+      decisions[key] = cb && cb.checked ? 'accept' : 'discard';
+    });
+    return decisions;
+  }
 
   document.getElementById('publish-confirm-btn')?.addEventListener('click', async () => {
     const selected = selectedPublishWeeks();
@@ -3254,6 +3321,7 @@
           weeks: selected.map((s) => s.week),
           fingerprints,
           batch_id: publishBatchId,
+          compensation_decisions: collectCompensationDecisions(),
         }),
       });
       const data = await res.json().catch(() => ({}));

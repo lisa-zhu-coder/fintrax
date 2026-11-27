@@ -26,6 +26,7 @@ final class WorkdayValidationService
         private readonly WorkdayValidationAssembler $assembler,
         private readonly EffectiveWorkdayService $effective,
         private readonly PunchCorrectionService $corrections,
+        private readonly MonthlyLaborBalanceRefresher $monthlyRefresh,
     ) {}
 
     /**
@@ -303,7 +304,8 @@ final class WorkdayValidationService
             (string) $input['work_date']
         );
 
-        return DB::transaction(function () use ($actor, $input, $reason) {
+        return $this->monthlyRefresh->runBatched(function () use ($actor, $input, $reason) {
+            $fresh = DB::transaction(function () use ($actor, $input, $reason) {
             $existing = WorkforceWorkdayValidation::query()
                 ->where('company_id', $input['company_id'])
                 ->where('store_id', $input['store_id'])
@@ -392,12 +394,18 @@ final class WorkdayValidationService
             $this->recalculateDailyAfterValidation($locked, $actor);
 
             return $locked->fresh(['events']);
+            });
+
+            $this->deferMonthRefresh($fresh, $actor);
+
+            return $fresh;
         });
     }
 
     public function reconcile(User $actor, WorkforceWorkdayValidation $validation, ?int $lockVersion = null): WorkforceWorkdayValidation
     {
-        return DB::transaction(function () use ($actor, $validation, $lockVersion) {
+        return $this->monthlyRefresh->runBatched(function () use ($actor, $validation, $lockVersion) {
+            $fresh = DB::transaction(function () use ($actor, $validation, $lockVersion) {
             /** @var WorkforceWorkdayValidation $locked */
             $locked = WorkforceWorkdayValidation::query()->whereKey($validation->id)->lockForUpdate()->firstOrFail();
             $this->assertLock($locked, $lockVersion);
@@ -432,8 +440,14 @@ final class WorkdayValidationService
             $this->audit($locked, $actor, 'validation.reconciled', $before, $locked->toArray());
 
             $this->recalculateDailyAfterValidation($locked, $actor);
+            $this->maybeConsumeScheduleCompensation($locked, $actor);
 
             return $locked->fresh();
+            });
+
+            $this->deferMonthRefresh($fresh, $actor);
+
+            return $fresh;
         });
     }
 
@@ -443,10 +457,11 @@ final class WorkdayValidationService
      */
     public function reconcileBulk(User $actor, array $validationIds): array
     {
-        $reconciled = [];
-        $excluded = [];
+        return $this->monthlyRefresh->runBatched(function () use ($actor, $validationIds) {
+            $reconciled = [];
+            $excluded = [];
 
-        foreach ($validationIds as $id) {
+            foreach ($validationIds as $id) {
             $row = WorkforceWorkdayValidation::query()->find($id);
             if (! $row) {
                 $excluded[] = ['id' => (int) $id, 'reason' => 'No encontrada'];
@@ -464,14 +479,16 @@ final class WorkdayValidationService
             } catch (ValidationException $e) {
                 $excluded[] = ['id' => (int) $id, 'reason' => collect($e->errors())->flatten()->first() ?? 'No elegible'];
             }
-        }
+            }
 
-        return compact('reconciled', 'excluded');
+            return compact('reconciled', 'excluded');
+        });
     }
 
     public function reopen(User $actor, WorkforceWorkdayValidation $validation, string $reason, bool $automatic = false): WorkforceWorkdayValidation
     {
-        return DB::transaction(function () use ($actor, $validation, $reason, $automatic) {
+        return $this->monthlyRefresh->runBatched(function () use ($actor, $validation, $reason, $automatic) {
+            $fresh = DB::transaction(function () use ($actor, $validation, $reason, $automatic) {
             /** @var WorkforceWorkdayValidation $locked */
             $locked = WorkforceWorkdayValidation::query()->whereKey($validation->id)->lockForUpdate()->firstOrFail();
             if ($locked->status !== ValidationStatus::RECONCILED && $locked->status !== ValidationStatus::REOPENED) {
@@ -506,6 +523,11 @@ final class WorkdayValidationService
             );
 
             return $locked->fresh();
+            });
+
+            $this->deferMonthRefresh($fresh, $actor);
+
+            return $fresh;
         });
     }
 
@@ -530,6 +552,13 @@ final class WorkdayValidationService
             ->whereDate('work_date', $date)
             ->where('status', ValidationStatus::RECONCILED)
             ->first();
+
+        $this->monthlyRefresh->defer(
+            (int) $workday->company_id,
+            (int) $workday->employee_id,
+            $date,
+            $actor,
+        );
 
         if (! $row) {
             // Si estaba en correction_pending, recalcular a with_differences/pending
@@ -557,11 +586,15 @@ final class WorkdayValidationService
                 }
             }
 
+            $this->monthlyRefresh->flushIfIdle();
+
             return;
         }
 
         $systemActor = $actor ?? User::query()->find($row->reconciled_by) ?? User::query()->find($row->proposed_by);
         if (! $systemActor) {
+            $this->monthlyRefresh->flushIfIdle();
+
             return;
         }
 
@@ -586,14 +619,31 @@ final class WorkdayValidationService
             })
             ->get();
 
-        foreach ($rows as $row) {
-            $this->reopen(
-                $actor,
-                $row,
-                'Reabierta automáticamente: se publicó una nueva versión del plan de la semana.',
-                true
-            );
-        }
+        $this->monthlyRefresh->runBatched(function () use ($rows, $actor) {
+            foreach ($rows as $row) {
+                $this->reopen(
+                    $actor,
+                    $row,
+                    'Reabierta automáticamente: se publicó una nueva versión del plan de la semana.',
+                    true
+                );
+            }
+        });
+    }
+
+    private function deferMonthRefresh(WorkforceWorkdayValidation $validation, ?User $actor): void
+    {
+        $workDate = $validation->work_date;
+        $date = $workDate instanceof \DateTimeInterface
+            ? CarbonImmutable::parse($workDate)->toDateString()
+            : (string) $workDate;
+
+        $this->monthlyRefresh->defer(
+            (int) $validation->company_id,
+            (int) $validation->employee_id,
+            $date,
+            $actor,
+        );
     }
 
     /**
@@ -1156,5 +1206,28 @@ final class WorkdayValidationService
             'ip_address' => request()->ip(),
             'user_agent' => request()->userAgent(),
         ]);
+    }
+
+    /**
+     * Tras conciliar, intenta consumir reservas de compensación planificada (4.5.2).
+     * No fuerza consumo: si hay duda, queda pendiente de confirmación humana.
+     */
+    private function maybeConsumeScheduleCompensation(WorkforceWorkdayValidation $locked, User $actor): void
+    {
+        $weekStart = CarbonImmutable::parse(
+            $locked->work_date instanceof \DateTimeInterface
+                ? $locked->work_date->format('Y-m-d')
+                : (string) $locked->work_date,
+            'Europe/Madrid'
+        )->startOfWeek(CarbonImmutable::MONDAY)->toDateString();
+
+        app(ScheduleCompensationService::class)->tryConsumeForEmployeeWeek(
+            (int) $locked->company_id,
+            (int) $locked->employee_id,
+            (int) $locked->store_id,
+            $weekStart,
+            $actor,
+            false,
+        );
     }
 }

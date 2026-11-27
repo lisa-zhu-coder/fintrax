@@ -12,6 +12,7 @@ use App\Models\WorkforceScheduleRole;
 use App\Models\WorkforceScheduleShift;
 use App\Models\WorkforceScheduleTemplate;
 use App\Services\Workforce\ContractProfileService;
+use App\Services\Workforce\ScheduleCompensationService;
 use App\Services\Workforce\ScheduleCopyService;
 use App\Services\Workforce\ScheduleCoverageService;
 use App\Services\Workforce\SchedulePlanService;
@@ -41,6 +42,7 @@ class ScheduleCalendarController extends Controller
         private readonly ContractProfileService $contracts,
         private readonly ScheduleVersionDiffService $diff,
         private readonly StoreOperatingHoursService $operatingHours,
+        private readonly ScheduleCompensationService $compensations,
     ) {
         $this->middleware('permission:hr.workforce_schedules.view')->only([
             'index', 'day', 'month', 'showJson', 'publishPreview', 'changes',
@@ -416,6 +418,8 @@ class ScheduleCalendarController extends Controller
             'fingerprints.*' => ['nullable', 'string'],
             'batch_id' => ['nullable', 'uuid'],
             'notes' => ['nullable', 'string', 'max:2000'],
+            'compensation_decisions' => ['nullable', 'array'],
+            'compensation_decisions.*' => ['in:accept,discard'],
         ]);
         $this->authorizeStoreAccess((int) $data['store_id']);
         $store = Store::findOrFail($data['store_id']);
@@ -427,6 +431,7 @@ class ScheduleCalendarController extends Controller
             $data['batch_id'] ?? (string) Str::uuid(),
             $data['fingerprints'] ?? [],
             $data['notes'] ?? null,
+            $data['compensation_decisions'] ?? [],
         );
 
         $msg = count($result['weeks']) === 1
@@ -438,6 +443,7 @@ class ScheduleCalendarController extends Controller
                 'ok' => true,
                 'batch_id' => $result['batch_id'],
                 'weeks' => $result['weeks'],
+                'compensations' => $result['compensations'] ?? [],
                 'message' => $msg,
             ]);
         }
@@ -1163,6 +1169,10 @@ class ScheduleCalendarController extends Controller
             );
         }
 
+        $compensationProposals = collect(
+            $this->compensations->proposeForDraftWeek($store, $draft, $weekStart, $weekEnd, $employees)
+        )->keyBy('employee_id');
+
         $unassignedMinutes = $draft->shifts->whereNull('employee_id')->sum(fn ($s) => $s->plannedMinutes());
 
         $days = collect(range(0, 6))->map(fn ($i) => $weekStart->addDays($i));
@@ -1250,6 +1260,7 @@ class ScheduleCalendarController extends Controller
             'days' => $days,
             'anchor' => $anchor,
             'summaries' => $summaries,
+            'compensationProposals' => $compensationProposals,
             'contractLabels' => $contractLabels,
             'unassignedMinutes' => $unassignedMinutes,
             'canEdit' => $request->user()->hasPermission('hr.workforce_schedules.edit'),

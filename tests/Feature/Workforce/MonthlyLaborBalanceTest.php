@@ -20,6 +20,7 @@ use App\Models\WorkforceWorkdayValidation;
 use App\Services\Workforce\ContractProfileService;
 use App\Services\Workforce\DailyLaborCalculationService;
 use App\Services\Workforce\LaborPeriodCloseService;
+use App\Services\Workforce\MonthlyLaborBalanceRefresher;
 use App\Services\Workforce\MonthlyLaborBalanceService;
 use App\Workforce\DailyLaborResultStatus;
 use App\Workforce\LaborPeriodStatus;
@@ -372,6 +373,7 @@ class MonthlyLaborBalanceTest extends TestCase
         $this->assertStringNotContainsString('Empleado #', $flat);
 
         $html = $this->actingAs($this->admin)->withSession(['company_id' => $this->company->id])
+            ->followingRedirects()
             ->get(route('workforce.monthly-balances.index', ['month' => '2026-11']))
             ->assertOk()
             ->getContent();
@@ -446,6 +448,14 @@ class MonthlyLaborBalanceTest extends TestCase
         $this->assertNotNull($daily);
         $this->assertSame(DailyLaborResultStatus::READY, $daily->status);
 
+        $auto = WorkforceMonthlyLaborBalance::query()
+            ->where('employee_id', $this->employee->id)
+            ->where('period_key', '2026-11')
+            ->where('is_current', true)
+            ->first();
+        $this->assertNotNull($auto);
+        $this->assertNotSame(MonthlyLaborBalanceStatus::OUTDATED, $auto->status);
+
         $balance = $this->balances->calculate($this->employee, '2026-11-01', $this->admin, true);
         $this->assertSame(0, (int) $balance->ambiguous_days);
         $this->assertGreaterThan(0, (int) $balance->computable_seconds);
@@ -477,6 +487,36 @@ class MonthlyLaborBalanceTest extends TestCase
         $this->balances->calculate($this->employee, '2026-11-01', $this->admin, true);
     }
 
+    public function test_refresher_does_not_rewrite_a_closed_period(): void
+    {
+        $balance = $this->balances->calculate($this->employee, '2026-11-01', $this->admin);
+        $balance->status = MonthlyLaborBalanceStatus::READY_TO_CLOSE;
+        $balance->pending_days = 0;
+        $balance->ambiguous_days = 0;
+        $balance->review_reasons = [];
+        $balance->contractual_resolved = true;
+        $balance->save();
+
+        $period = WorkforceLaborPeriod::query()->findOrFail($balance->labor_period_id);
+        $this->balances->refreshPeriodStatus($period);
+        $this->periods->close($period->fresh(), $this->admin);
+
+        $closed = $balance->fresh();
+        $version = (int) $closed->calculation_version;
+        $rowCount = WorkforceMonthlyLaborBalance::query()->where('employee_id', $this->employee->id)->count();
+
+        $refresher = app(MonthlyLaborBalanceRefresher::class);
+        $refresher->defer((int) $this->company->id, (int) $this->employee->id, '2026-11-10', $this->admin);
+        $refresher->flush();
+
+        $after = $closed->fresh();
+        $this->assertSame(MonthlyLaborBalanceStatus::CLOSED, $after->status);
+        $this->assertSame($version, (int) $after->calculation_version);
+        $this->assertTrue($after->is_current);
+        $this->assertSame(LaborPeriodStatus::CLOSED, $period->fresh()->status);
+        $this->assertSame($rowCount, WorkforceMonthlyLaborBalance::query()->where('employee_id', $this->employee->id)->count());
+    }
+
     public function test_reopen_requires_reason_and_allows_recalc(): void
     {
         $balance = $this->balances->calculate($this->employee, '2026-11-01', $this->admin);
@@ -505,9 +545,10 @@ class MonthlyLaborBalanceTest extends TestCase
 
         $this->actingAs($this->viewer)
             ->get(route('workforce.monthly-balances.index', ['month' => '2026-11']))
-            ->assertOk()
-            ->assertSee('Balance mensual')
-            ->assertSee('Ana Balance');
+            ->assertRedirect(route('workforce.time-control.employees', [
+                'period' => 'month',
+                'month' => '2026-11',
+            ]));
 
         $this->actingAs($this->viewer)
             ->post(route('workforce.monthly-balances.recalculate-all'), ['month' => '2026-11'])
@@ -542,11 +583,26 @@ class MonthlyLaborBalanceTest extends TestCase
 
         $this->actingAs($this->admin)
             ->get(route('workforce.monthly-balances.index', ['month' => '2026-11']))
+            ->assertRedirect(route('workforce.time-control.employees', [
+                'period' => 'month',
+                'month' => '2026-11',
+            ]));
+
+        $menu = $this->actingAs($this->admin)->withSession(['company_id' => $this->company->id])
+            ->get(route('workforce.hour-bank.index'))
             ->assertOk()
-            ->assertSee('Horas y compensaciones')
-            ->assertSee('dark:bg-slate-800')
-            ->assertSee('Contratadas')
-            ->assertDontSee('hora extra autorizada', false);
+            ->assertSee('Horarios y turnos')
+            ->assertSee('Control horario')
+            ->assertSee('Bolsa de horas')
+            ->getContent();
+        $this->assertStringNotContainsString('>Balance mensual<', $menu);
+        $this->assertStringNotContainsString('>Horas adicionales<', $menu);
+        $this->assertStringNotContainsString('>Horas extras<', $menu);
+
+        $this->actingAs($this->admin)->withSession(['company_id' => $this->company->id])
+            ->get(route('overtime.index'))
+            ->assertOk()
+            ->assertSee('Horas extras');
 
         $this->actingAs($this->admin)
             ->get(route('workforce.monthly-balances.show', $balance))

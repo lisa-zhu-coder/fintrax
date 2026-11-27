@@ -6,12 +6,14 @@ use App\Models\Employee;
 use App\Models\User;
 use App\Models\WorkforceAuditLog;
 use App\Models\WorkforceDailyLaborResult;
+use App\Models\WorkforceHourBankReservation;
 use App\Models\WorkforceLaborPeriod;
 use App\Models\WorkforceMonthlyLaborBalance;
 use App\Models\WorkforceScheduleAbsence;
 use App\Models\WorkforceSchedulePlanVersion;
 use App\Models\WorkforceWorkdayValidation;
 use App\Workforce\DailyLaborResultStatus;
+use App\Workforce\HourBankReservationStatus;
 use App\Workforce\LaborPeriodStatus;
 use App\Workforce\MonthlyLaborBalanceStatus;
 use App\Workforce\ValidationStatus;
@@ -546,15 +548,23 @@ final class MonthlyLaborBalanceService
         $reviewReasons = array_values(array_unique(array_merge($reviewReasons, $contractual['review_reasons'])));
 
         $absenceCoverage = $absenceAgg['included_seconds'];
+        // Horas de bolsa consumidas por compensación planificada (no son trabajo efectivo).
+        $compensatedBankSeconds = $this->compensatedBankSecondsForPeriod(
+            (int) $employee->company_id,
+            (int) $employee->id,
+            $effectiveStart,
+            $effectiveEnd,
+        );
         // Cobertura informativa: no se suma a computable; se reporta aparte.
-        // Diferencia contractual usa computable + cobertura included (sin doble conteo ya filtrado).
-        $coveredTowardContract = $computable + $absenceCoverage;
+        // Diferencia contractual usa computable + cobertura included + bolsa consumida
+        // (sin convertir el descanso compensatorio en horas trabajadas).
+        $coveredTowardContract = $computable + $absenceCoverage + $compensatedBankSeconds;
 
         $diffComputableVsContractual = $contractualResolved && $contractualSeconds !== null
             ? ($coveredTowardContract - $contractualSeconds)
             : null;
         $diffPlannedVsContractual = $contractualResolved && $contractualSeconds !== null
-            ? (($planned + $absenceCoverage) - $contractualSeconds)
+            ? (($planned + $absenceCoverage + $compensatedBankSeconds) - $contractualSeconds)
             : null;
         $diffComputableVsPlanned = $computable - $planned;
 
@@ -612,6 +622,7 @@ final class MonthlyLaborBalanceService
                 'primary_store_id' => $primaryStoreId,
                 'days_with_daily_results' => count($daysWithActivity),
                 'algorithm_version' => self::ALGORITHM_VERSION,
+                'compensated_bank_seconds' => $compensatedBankSeconds,
             ],
             'status' => $status,
         ];
@@ -620,6 +631,26 @@ final class MonthlyLaborBalanceService
             'attributes' => $attributes,
             'fingerprint' => $this->fingerprintFromAttributes($attributes),
         ];
+    }
+
+    /**
+     * Segundos de bolsa consumidos por compensaciones de planificación cuyo week_start
+     * cae en el período. No se cuentan como trabajo efectivo.
+     */
+    private function compensatedBankSecondsForPeriod(
+        int $companyId,
+        int $employeeId,
+        CarbonImmutable $starts,
+        CarbonImmutable $ends,
+    ): int {
+        return (int) WorkforceHourBankReservation::query()
+            ->where('company_id', $companyId)
+            ->where('employee_id', $employeeId)
+            ->where('source', 'schedule_publish')
+            ->where('status', HourBankReservationStatus::CONSUMED)
+            ->whereDate('week_start', '>=', $starts->toDateString())
+            ->whereDate('week_start', '<=', $ends->toDateString())
+            ->sum('seconds');
     }
 
     /**

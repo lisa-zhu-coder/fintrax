@@ -81,6 +81,7 @@ class ScheduleCoverageServiceTest extends TestCase
         );
 
         $this->assertSame(480, $summary['planned_work_minutes']);
+        $this->assertLessThan(0, $summary['planned_delta_minutes']);
         $this->assertSame(0, $summary['justified_absence_minutes']);
         $this->assertGreaterThan(0, $summary['unjustified_minutes']);
         $this->assertFalse($summary['labor_policy_final']);

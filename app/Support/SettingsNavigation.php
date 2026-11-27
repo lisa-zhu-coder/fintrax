@@ -88,6 +88,14 @@ class SettingsNavigation
                     'permission' => 'settings.workforce_time_control.view',
                 ],
                 [
+                    'key' => 'store-operating-hours',
+                    'category' => 'schedules',
+                    'route' => 'settings.workforce.store-operating-hours',
+                    'routes' => ['settings.workforce.store-operating-hours*'],
+                    'label' => 'Horario y día operativo',
+                    'permission' => 'settings.workforce_time_control.view',
+                ],
+                [
                     'key' => 'schedule-roles',
                     'category' => 'schedules',
                     'route' => 'workforce.schedule-roles.index',

@@ -14,6 +14,7 @@ final class ScheduleTemplateService
 {
     public function __construct(
         private readonly SchedulePlanService $plans,
+        private readonly StoreOperatingHoursService $operatingHours,
     ) {}
 
     public function createTemplate(array $data, User $actor): WorkforceScheduleTemplate
@@ -58,17 +59,23 @@ final class ScheduleTemplateService
             throw ValidationException::withMessages(['template' => 'La plantilla no tiene franjas.']);
         }
 
+        $draft->loadMissing('plan');
+        $companyId = (int) $draft->plan->company_id;
+        $storeId = (int) $draft->plan->store_id;
+        $planningDate = $day->timezone('Europe/Madrid')->toDateString();
+
         $slots = [];
         foreach ($template->slots as $slot) {
-            $start = $day->setTimeFromTimeString(substr((string) $slot->starts_at, 0, 8));
-            $end = $day->setTimeFromTimeString(substr((string) $slot->ends_at, 0, 8));
-            if ($slot->ends_next_day || $end->lte($start)) {
-                $end = $end->addDay();
-            }
-            $slots[] = [
-                'starts_at' => $start->toDateTimeString(),
-                'ends_at' => $end->toDateTimeString(),
-            ];
+            $startHm = substr((string) $slot->starts_at, 0, 5);
+            $endHm = substr((string) $slot->ends_at, 0, 5);
+            $slots[] = $this->operatingHours->reconcileCopiedSlot(
+                $planningDate,
+                $startHm,
+                $endHm,
+                $companyId,
+                $storeId,
+                $slot->ends_next_day ? 1 : null,
+            );
         }
 
         return $this->plans->createShift($draft, [

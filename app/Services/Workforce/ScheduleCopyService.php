@@ -18,6 +18,7 @@ final class ScheduleCopyService
     public function __construct(
         private readonly SchedulePlanService $plans,
         private readonly ScheduleConflictService $conflicts,
+        private readonly StoreOperatingHoursService $operatingHours,
     ) {}
 
     /**
@@ -69,21 +70,20 @@ final class ScheduleCopyService
                     continue;
                 }
 
-                $slots = [];
-                foreach ($shift->slots as $slot) {
-                    $slots[] = [
-                        'starts_at' => $slot->starts_at->copy()->addDays($deltaDays),
-                        'ends_at' => $slot->ends_at->copy()->addDays($deltaDays),
-                    ];
-                }
-
                 try {
+                    $slots = $this->remapShiftSlotsForDateDelta(
+                        $shift,
+                        $deltaDays,
+                        (int) $store->company_id,
+                        (int) $store->id,
+                    );
                     if ($shift->employee_id) {
                         $this->conflicts->assertNoOverlapForEmployee($target, (int) $shift->employee_id, $slots);
                         $this->conflicts->assertNoAbsenceConflict($target, (int) $shift->employee_id, $slots);
                     }
                 } catch (ValidationException $e) {
-                    $conflicts[] = $e->getMessage();
+                    $detail = collect($e->errors())->flatten()->filter()->first() ?: $e->getMessage();
+                    $conflicts[] = $this->shiftConflictLabel($shift, (int) ($shift->employee_id ?: 0), $e).' · '.$detail;
                     continue;
                 }
 
@@ -101,6 +101,8 @@ final class ScheduleCopyService
                         'schedule_shift_id' => $clone->id,
                         'starts_at' => $slot['starts_at'],
                         'ends_at' => $slot['ends_at'],
+                        'starts_utc_offset_minutes' => $slot['starts_utc_offset_minutes'] ?? null,
+                        'ends_utc_offset_minutes' => $slot['ends_utc_offset_minutes'] ?? null,
                         'sort_order' => $i,
                     ]);
                 }
@@ -546,7 +548,95 @@ final class ScheduleCopyService
         return $shift->slots->map(fn ($slot) => [
             'starts_at' => CarbonImmutable::parse($slot->getRawOriginal('starts_at'), 'Europe/Madrid')->format('Y-m-d H:i:s'),
             'ends_at' => CarbonImmutable::parse($slot->getRawOriginal('ends_at'), 'Europe/Madrid')->format('Y-m-d H:i:s'),
+            'starts_utc_offset_minutes' => $slot->starts_utc_offset_minutes,
+            'ends_utc_offset_minutes' => $slot->ends_utc_offset_minutes,
         ])->values()->all();
+    }
+
+    /**
+     * @return list<array{starts_at:string,ends_at:string,starts_utc_offset_minutes:?int,ends_utc_offset_minutes:?int}>
+     */
+    private function remapShiftSlotsForDateDelta(
+        WorkforceScheduleShift $shift,
+        int $deltaDays,
+        int $companyId,
+        int $storeId,
+    ): array {
+        $out = [];
+        foreach ($shift->slots as $slot) {
+            $start = $this->operatingHours->shiftWallClock((string) $slot->getRawOriginal('starts_at'), $deltaDays);
+            $end = $this->operatingHours->shiftWallClock((string) $slot->getRawOriginal('ends_at'), $deltaDays);
+            $endDayOffset = $start['date'] === $end['date'] ? 0 : 1;
+            $preferredStart = $slot->starts_utc_offset_minutes !== null
+                ? $this->operatingHours->minutesToOffset((int) $slot->starts_utc_offset_minutes)
+                : null;
+            $preferredEnd = $slot->ends_utc_offset_minutes !== null
+                ? $this->operatingHours->minutesToOffset((int) $slot->ends_utc_offset_minutes)
+                : null;
+
+            $out[] = $this->operatingHours->reconcileCopiedSlot(
+                $start['date'],
+                $start['time'],
+                $end['time'],
+                $companyId,
+                $storeId,
+                $endDayOffset,
+                $preferredStart,
+                $preferredEnd,
+            );
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $slots
+     * @return list<array{starts_at:string,ends_at:string,starts_utc_offset_minutes:?int,ends_utc_offset_minutes:?int}>
+     */
+    private function remapPasteSlots(array $slots, int $companyId, int $storeId): array
+    {
+        if ($slots === []) {
+            throw ValidationException::withMessages(['slots' => 'Indica al menos una franja horaria.']);
+        }
+
+        $out = [];
+        foreach ($slots as $slot) {
+            $startRaw = str_replace('T', ' ', (string) ($slot['starts_at'] ?? ''));
+            $endRaw = str_replace('T', ' ', (string) ($slot['ends_at'] ?? ''));
+            if ($startRaw === '' || $endRaw === '') {
+                throw ValidationException::withMessages(['slots' => 'Franja incompleta al pegar.']);
+            }
+            $start = $this->operatingHours->shiftWallClock($startRaw);
+            $end = $this->operatingHours->shiftWallClock($endRaw);
+            $endDayOffset = $start['date'] === $end['date'] ? 0 : 1;
+
+            $preferredStart = null;
+            $preferredEnd = null;
+            if (isset($slot['start_offset']) && is_string($slot['start_offset'])) {
+                $preferredStart = $slot['start_offset'];
+            } elseif (isset($slot['starts_utc_offset_minutes']) && $slot['starts_utc_offset_minutes'] !== null) {
+                $preferredStart = $this->operatingHours->minutesToOffset((int) $slot['starts_utc_offset_minutes']);
+            }
+            if (isset($slot['end_offset']) && is_string($slot['end_offset'])) {
+                $preferredEnd = $slot['end_offset'];
+            } elseif (isset($slot['ends_utc_offset_minutes']) && $slot['ends_utc_offset_minutes'] !== null) {
+                $preferredEnd = $this->operatingHours->minutesToOffset((int) $slot['ends_utc_offset_minutes']);
+            }
+
+            $out[] = $this->operatingHours->reconcileCopiedSlot(
+                $start['date'],
+                $start['time'],
+                $end['time'],
+                $companyId,
+                $storeId,
+                $endDayOffset,
+                $preferredStart,
+                $preferredEnd,
+                (bool) ($slot['dst_choice_confirmed'] ?? false),
+            );
+        }
+
+        return $out;
     }
 
     /**
@@ -605,6 +695,11 @@ final class ScheduleCopyService
                     $created[] = $this->plans->createAbsence($draft, $item, $actor);
                     continue;
                 }
+                $item['slots'] = $this->remapPasteSlots(
+                    (array) ($item['slots'] ?? []),
+                    (int) $draft->plan->company_id,
+                    (int) $draft->plan->store_id,
+                );
                 $created[] = $this->plans->createShift($draft, $item, $actor);
             } catch (ValidationException $e) {
                 $detail = collect($e->errors())->flatten()->filter()->first()

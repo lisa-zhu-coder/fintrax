@@ -340,6 +340,7 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::get('/workforce/schedules', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'index'])->name('workforce.schedules.index');
     Route::get('/workforce/schedules/day', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'day'])->name('workforce.schedules.day');
     Route::get('/workforce/schedules/month', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'month'])->name('workforce.schedules.month');
+    Route::post('/workforce/schedules/slot-preview', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'previewSlot'])->name('workforce.schedules.slot-preview');
     Route::post('/workforce/schedules/shifts', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'storeShift'])->name('workforce.schedules.shifts.store');
     Route::put('/workforce/schedules/shifts/{shift}', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'updateShift'])->name('workforce.schedules.shifts.update');
     Route::post('/workforce/schedules/shifts/{shift}/update', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'updateShift'])->name('workforce.schedules.shifts.update.post');
@@ -350,7 +351,14 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/workforce/schedules/absences/{absence}/update', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'updateAbsence'])->name('workforce.schedules.absences.update.post');
     Route::delete('/workforce/schedules/absences/{absence}', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'destroyAbsence'])->name('workforce.schedules.absences.destroy');
     Route::post('/workforce/schedules/absences/{absence}/delete', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'destroyAbsence'])->name('workforce.schedules.absences.destroy.post');
+    Route::post('/workforce/schedules/delete-batch', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'deleteBatch'])->name('workforce.schedules.delete-batch');
+    Route::post('/workforce/schedules/restore-deleted-batch', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'restoreDeletedBatch'])->name('workforce.schedules.restore-deleted-batch');
+    Route::post('/workforce/schedules/redelete-restored-batch', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'redeleteRestoredBatch'])->name('workforce.schedules.redelete-restored-batch');
     Route::post('/workforce/schedules/publish', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'publish'])->name('workforce.schedules.publish');
+    Route::get('/workforce/schedules/publish-preview', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'publishPreview'])->name('workforce.schedules.publish-preview');
+    Route::post('/workforce/schedules/publish-review', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'publishReview'])->name('workforce.schedules.publish-review');
+    Route::post('/workforce/schedules/publish-batch', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'publishBatch'])->name('workforce.schedules.publish-batch');
+    Route::get('/workforce/schedules/changes', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'changes'])->name('workforce.schedules.changes');
     Route::post('/workforce/schedules/copy-week', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'copyWeek'])->name('workforce.schedules.copy-week');
     Route::post('/workforce/schedules/paste', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'paste'])->name('workforce.schedules.paste');
     Route::post('/workforce/schedules/transfer-employee-week', [\App\Http\Controllers\Workforce\ScheduleCalendarController::class, 'transferEmployeeWeek'])->name('workforce.schedules.transfer-employee-week');
@@ -368,6 +376,8 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     // Ajustes RR.HH. · Control horario (propuesta Validado) vs políticas laborales (4.4.1)
     Route::get('/settings/workforce/time-control', [\App\Http\Controllers\Settings\WorkforceTimeControlSettingsController::class, 'index'])->name('settings.workforce.time-control');
     Route::post('/settings/workforce/time-control', [\App\Http\Controllers\Settings\WorkforceTimeControlSettingsController::class, 'update'])->name('settings.workforce.time-control.update');
+    Route::get('/settings/workforce/store-operating-hours', [\App\Http\Controllers\Settings\WorkforceStoreOperatingHoursController::class, 'index'])->name('settings.workforce.store-operating-hours');
+    Route::post('/settings/workforce/store-operating-hours', [\App\Http\Controllers\Settings\WorkforceStoreOperatingHoursController::class, 'update'])->name('settings.workforce.store-operating-hours.update');
     Route::get('/settings/workforce/labor-policies', [\App\Http\Controllers\Settings\WorkforceLaborPolicySettingsController::class, 'index'])->name('settings.workforce.labor-policies');
     Route::post('/settings/workforce/labor-policies', [\App\Http\Controllers\Settings\WorkforceLaborPolicySettingsController::class, 'update'])->name('settings.workforce.labor-policies.update');
     Route::get('/settings/workforce/contract-profiles', [\App\Http\Controllers\Settings\WorkforceContractProfileSettingsController::class, 'index'])->name('settings.workforce.contract-profiles');

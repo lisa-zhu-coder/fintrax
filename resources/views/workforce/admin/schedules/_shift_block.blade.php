@@ -16,15 +16,27 @@
     $endAt = \Carbon\CarbonImmutable::parse($slot->getRawOriginal('ends_at'), 'Europe/Madrid');
     $start = $startAt->format('H:i');
     $end = $endAt->format('H:i');
+    $crossesMidnight = $startAt->toDateString() !== $endAt->toDateString();
+    $endLabel = $end.($crossesMidnight ? ' +1d' : '');
     $slotList = $shift->slots->map(function ($s) {
-        $st = \Carbon\CarbonImmutable::parse($s->getRawOriginal('starts_at'), 'Europe/Madrid');
-        $en = \Carbon\CarbonImmutable::parse($s->getRawOriginal('ends_at'), 'Europe/Madrid');
+        $st = $s->startsInstant();
+        $en = $s->endsInstant();
+        $next = $st->toDateString() !== $en->toDateString();
+        $startOff = $s->starts_utc_offset_minutes;
+        $endOff = $s->ends_utc_offset_minutes;
+        $oph = app(\App\Services\Workforce\StoreOperatingHoursService::class);
 
         return [
-            'starts_at' => $st->format('Y-m-d H:i:s'),
-            'ends_at' => $en->format('Y-m-d H:i:s'),
+            'starts_at' => \Carbon\CarbonImmutable::parse($s->getRawOriginal('starts_at'), 'Europe/Madrid')->format('Y-m-d H:i:s'),
+            'ends_at' => \Carbon\CarbonImmutable::parse($s->getRawOriginal('ends_at'), 'Europe/Madrid')->format('Y-m-d H:i:s'),
             'start_time' => $st->format('H:i'),
             'end_time' => $en->format('H:i'),
+            'crosses_midnight' => $next,
+            'starts_utc_offset_minutes' => $startOff,
+            'ends_utc_offset_minutes' => $endOff,
+            'start_offset' => $startOff !== null ? $oph->minutesToOffset((int) $startOff) : null,
+            'end_offset' => $endOff !== null ? $oph->minutesToOffset((int) $endOff) : null,
+            'duration_minutes' => $s->durationMinutes(),
         ];
     })->values();
 @endphp
@@ -40,9 +52,9 @@
      data-starts-at="{{ $slot->starts_at->toIso8601String() }}"
      data-ends-at="{{ $slot->ends_at->toIso8601String() }}"
      data-slots='@json($slotList)'
-     title="{{ $label }} {{ $start }}–{{ $end }}">
+     title="{{ $label }} {{ $start }}–{{ $endLabel }}">
     <div class="flex items-center justify-between gap-1">
-        <span class="tabular-nums">{{ $start }}–{{ $end }}</span>
+        <span class="tabular-nums">{{ $start }}–{{ $end }}@if($crossesMidnight)<span class="opacity-90"> +1d</span>@endif</span>
         @if(($canEdit ?? false) && $shift->slots->count() <= 1)
             <button type="button" class="schedule-shift-delete opacity-70 hover:opacity-100" data-shift-id="{{ $shift->id }}" title="Eliminar">×</button>
         @endif

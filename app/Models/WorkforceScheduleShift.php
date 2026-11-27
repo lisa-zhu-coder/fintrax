@@ -76,7 +76,7 @@ class WorkforceScheduleShift extends Model
         $total = 0;
         foreach ($this->slots as $slot) {
             if ($slot->starts_at && $slot->ends_at) {
-                $total += max(0, (int) $slot->starts_at->diffInMinutes($slot->ends_at, true));
+                $total += max(0, $slot->durationMinutes());
             }
         }
 

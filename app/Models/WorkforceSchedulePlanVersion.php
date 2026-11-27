@@ -18,6 +18,7 @@ class WorkforceSchedulePlanVersion extends Model
         'published_by',
         'published_at',
         'notes',
+        'publish_batch_id',
     ];
 
     protected $casts = [

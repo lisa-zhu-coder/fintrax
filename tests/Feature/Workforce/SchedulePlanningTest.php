@@ -8,11 +8,14 @@ use App\Models\Role;
 use App\Models\Store;
 use App\Models\User;
 use App\Models\WorkforceAbsenceType;
+use App\Models\WorkforceContractProfile;
+use App\Models\WorkforceScheduleAbsence;
 use App\Models\WorkforceSchedulePlanVersion;
 use App\Models\WorkforceScheduleRole;
 use App\Models\WorkforceScheduleShift;
 use App\Models\WorkforceScheduleTemplate;
 use App\Models\WorkforceShift;
+use App\Services\Workforce\ContractProfileService;
 use App\Services\Workforce\ScheduleCoverageService;
 use App\Services\Workforce\SchedulePlanService;
 use Carbon\CarbonImmutable;
@@ -638,7 +641,8 @@ class SchedulePlanningTest extends TestCase
             ]))
             ->assertOk()
             ->assertSee('Planificación mensual')
-            ->assertSee('Historial de versiones');
+            ->assertDontSee('Historial de versiones')
+            ->assertDontSee('Ver cambios');
     }
 
     public function test_empty_optional_slot_no_longer_triggers_validation_required(): void
@@ -713,6 +717,61 @@ class SchedulePlanningTest extends TestCase
         $absence = $draft->absences()->with('type')->first();
         $this->assertTrue($absence->type->is_absence_block);
         $this->assertSame('2026-11-04', $absence->starts_on->toDateString());
+    }
+
+    public function test_calendar_defaults_absence_type_to_weekly_rest(): void
+    {
+        $week = CarbonImmutable::parse('2026-11-02', 'Europe/Madrid');
+        app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin);
+        $type = WorkforceAbsenceType::query()->where('code', 'weekly_rest')->firstOrFail();
+
+        $html = $this->actingAs($this->admin)
+            ->get(route('workforce.schedules.index', [
+                'store_id' => $this->store->id,
+                'week' => $week->toDateString(),
+            ]))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertMatchesRegularExpression(
+            '/id="absence_type_id"[\s\S]*?<option[^>]*value="'.$type->id.'"[^>]*\bselected\b/u',
+            $html
+        );
+        $this->assertStringContainsString('data-code="weekly_rest"', $html);
+    }
+
+    public function test_store_absences_for_multiple_cells(): void
+    {
+        $week = CarbonImmutable::parse('2026-11-02', 'Europe/Madrid');
+        $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+        $type = WorkforceAbsenceType::query()->where('code', 'weekly_rest')->firstOrFail();
+        $other = Employee::create([
+            'company_id' => $this->company->id,
+            'full_name' => 'Luis Descanso',
+            'hours' => 40,
+            'start_date' => now()->toDateString(),
+        ]);
+        $other->stores()->attach($this->store->id);
+
+        foreach ([
+            ['employee_id' => $this->employee->id, 'date' => '2026-11-02'],
+            ['employee_id' => $this->employee->id, 'date' => '2026-11-03'],
+            ['employee_id' => $other->id, 'date' => '2026-11-02'],
+        ] as $target) {
+            $this->actingAs($this->admin)->postJson(route('workforce.schedules.absences.store'), [
+                'plan_version_id' => $draft->id,
+                'employee_id' => $target['employee_id'],
+                'absence_type_id' => $type->id,
+                'date' => $target['date'],
+                'coverage_mode' => 'day',
+            ])->assertOk();
+        }
+
+        $this->assertSame(3, $draft->absences()->count());
+        $this->assertSame(
+            ['2026-11-02', '2026-11-02', '2026-11-03'],
+            $draft->absences()->orderBy('starts_on')->orderBy('employee_id')->pluck('starts_on')->map->toDateString()->all()
+        );
     }
 
     public function test_edit_shift_and_absence_and_publish(): void
@@ -813,6 +872,211 @@ class SchedulePlanningTest extends TestCase
         $role = WorkforceScheduleRole::query()->where('name', 'Barra')->first();
         $this->assertNotNull($role);
         $this->assertSame('#F97316', $role->color);
+    }
+
+    public function test_vacation_remains_visible_on_calendar_after_publish_and_reload(): void
+    {
+        $week = CarbonImmutable::parse('2026-11-09', 'Europe/Madrid');
+        $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+        $type = WorkforceAbsenceType::query()->where('code', 'vacation')->firstOrFail();
+        $this->assertFalse((bool) $type->copy_allowed);
+
+        app(SchedulePlanService::class)->createAbsence($draft, [
+            'employee_id' => $this->employee->id,
+            'absence_type_id' => $type->id,
+            'starts_on' => '2026-11-09',
+            'ends_on' => '2026-11-15',
+            'coverage_mode' => 'day',
+        ], $this->admin);
+
+        $this->actingAs($this->admin)
+            ->get(route('workforce.schedules.index', [
+                'store_id' => $this->store->id,
+                'week' => '2026-11-09',
+            ]))
+            ->assertOk()
+            ->assertSee('Vacaciones')
+            ->assertSee('schedule-absence')
+            ->assertSee('bg-slate-300');
+
+        $this->actingAs($this->admin)->post(route('workforce.schedules.publish'), [
+            'plan_version_id' => $draft->id,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $published = WorkforceSchedulePlanVersion::query()
+            ->where('status', 'published')
+            ->whereHas('plan', fn ($q) => $q->where('store_id', $this->store->id)->whereDate('period_start', '2026-11-09'))
+            ->first();
+        $this->assertNotNull($published);
+        $this->assertSame(1, $published->absences()->count());
+
+        $newDraft = WorkforceSchedulePlanVersion::query()
+            ->where('status', 'draft')
+            ->where('plan_id', $published->plan_id)
+            ->orderByDesc('version')
+            ->first();
+        $this->assertNotNull($newDraft);
+        $this->assertSame(1, $newDraft->absences()->count());
+        $this->assertSame('vacation', $newDraft->absences()->first()->type->code);
+
+        $this->actingAs($this->admin)
+            ->get(route('workforce.schedules.index', [
+                'store_id' => $this->store->id,
+                'week' => '2026-11-09',
+            ]))
+            ->assertOk()
+            ->assertSee('Vacaciones')
+            ->assertSee('schedule-absence')
+            ->assertSee('bg-slate-300');
+    }
+
+    public function test_calendar_shows_effective_contract_hours_for_viewed_week_and_midweek_change(): void
+    {
+        $this->employee->update(['full_name' => 'Karen Granados', 'hours' => 36]);
+        $svc = app(ContractProfileService::class);
+        $p36 = WorkforceContractProfile::create([
+            'company_id' => $this->company->id,
+            'name' => '36h',
+            'weekly_hours' => 36,
+            'schedule_type' => 'weekly_hours',
+            'is_active' => true,
+            'created_by' => $this->admin->id,
+        ]);
+        $p40 = WorkforceContractProfile::create([
+            'company_id' => $this->company->id,
+            'name' => '40h',
+            'weekly_hours' => 40,
+            'schedule_type' => 'weekly_hours',
+            'is_active' => true,
+            'created_by' => $this->admin->id,
+        ]);
+        $svc->assignToEmployee($this->admin, $this->employee, $p36, ['valid_from' => '2026-01-01']);
+        $svc->assignTemporaryChange($this->admin, $this->employee, [
+            'contract_profile_id' => $p40->id,
+            'valid_from' => '2026-12-01',
+            'valid_to' => '2026-12-31',
+            'reason' => 'Campaña Navidad',
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get(route('workforce.schedules.index', [
+                'store_id' => $this->store->id,
+                'week' => '2026-11-23',
+            ]))
+            ->assertOk()
+            ->assertSee('Contrato 36 h', false);
+
+        $this->actingAs($this->admin)
+            ->get(route('workforce.schedules.index', [
+                'store_id' => $this->store->id,
+                'week' => '2026-12-07',
+            ]))
+            ->assertOk()
+            ->assertSee('Contrato 40 h', false)
+            ->assertDontSee('Contrato 36 h', false);
+
+        $this->actingAs($this->admin)
+            ->get(route('workforce.schedules.index', [
+                'store_id' => $this->store->id,
+                'week' => '2027-01-04',
+            ]))
+            ->assertOk()
+            ->assertSee('Contrato 36 h', false);
+
+        // Mitad de semana: lun 30/11 = 36, mar 01/12 = 40.
+        $this->actingAs($this->admin)
+            ->get(route('workforce.schedules.index', [
+                'store_id' => $this->store->id,
+                'week' => '2026-11-30',
+            ]))
+            ->assertOk()
+            ->assertSee('Contrato 36 / 40 h', false);
+
+        $this->actingAs($this->admin)
+            ->get(route('workforce.schedules.day', [
+                'store_id' => $this->store->id,
+                'date' => '2026-12-15',
+            ]))
+            ->assertOk()
+            ->assertSee('Contrato 40 h', false);
+    }
+
+    public function test_intentional_absence_deletion_persists_after_reload(): void
+    {
+        $week = CarbonImmutable::parse('2026-10-05', 'Europe/Madrid');
+        $bundle = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin);
+        $draft = $bundle['draft'];
+        $type = WorkforceAbsenceType::query()->where('code', 'vacation')->firstOrFail();
+
+        app(SchedulePlanService::class)->createAbsence($draft, [
+            'employee_id' => $this->employee->id,
+            'absence_type_id' => $type->id,
+            'starts_on' => '2026-10-05',
+            'ends_on' => '2026-10-11',
+            'coverage_mode' => 'day',
+        ], $this->admin);
+
+        $this->actingAs($this->admin)->post(route('workforce.schedules.publish'), [
+            'plan_version_id' => $draft->id,
+        ])->assertRedirect();
+
+        $published = WorkforceSchedulePlanVersion::query()
+            ->where('status', 'published')
+            ->whereHas('plan', fn ($q) => $q->where('store_id', $this->store->id)->whereDate('period_start', '2026-10-05'))
+            ->firstOrFail();
+
+        $workDraft = WorkforceSchedulePlanVersion::query()
+            ->where('status', 'draft')
+            ->where('plan_id', $published->plan_id)
+            ->orderByDesc('version')
+            ->firstOrFail();
+
+        $this->assertSame(1, $workDraft->absences()->count());
+        $absence = $workDraft->absences()->first();
+        app(SchedulePlanService::class)->deleteAbsence($absence, $this->admin);
+
+        $reloaded = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+        $this->assertSame(0, $reloaded->absences()->count());
+        $this->assertSame(1, $published->fresh()->absences()->count());
+
+        $status = app(\App\Services\Workforce\ScheduleVersionDiffService::class)
+            ->statusForVersions($reloaded->fresh(['shifts', 'absences']), $published->fresh(['shifts', 'absences']));
+        $this->assertSame('unpublished_changes', $status['status']);
+    }
+
+    public function test_absence_with_shift_same_week_stays_after_publish(): void
+    {
+        $week = CarbonImmutable::parse('2026-11-16', 'Europe/Madrid');
+        $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+        $type = WorkforceAbsenceType::query()->where('code', 'vacation')->firstOrFail();
+
+        app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $this->employee->id,
+            'slots' => [['starts_at' => '2026-11-17 09:00:00', 'ends_at' => '2026-11-17 13:00:00']],
+        ], $this->admin);
+
+        app(SchedulePlanService::class)->createAbsence($draft, [
+            'employee_id' => $this->employee->id,
+            'absence_type_id' => $type->id,
+            'starts_on' => '2026-11-18',
+            'ends_on' => '2026-11-18',
+            'coverage_mode' => 'day',
+        ], $this->admin);
+
+        $this->actingAs($this->admin)->post(route('workforce.schedules.publish'), [
+            'plan_version_id' => $draft->id,
+        ])->assertRedirect();
+
+        $newDraft = WorkforceSchedulePlanVersion::query()
+            ->where('status', 'draft')
+            ->whereHas('plan', fn ($q) => $q->where('store_id', $this->store->id)->whereDate('period_start', '2026-11-16'))
+            ->orderByDesc('version')
+            ->first();
+
+        $this->assertNotNull($newDraft);
+        $this->assertSame(1, $newDraft->shifts()->count());
+        $this->assertSame(1, $newDraft->absences()->count());
+        $this->assertSame(1, WorkforceScheduleAbsence::query()->where('plan_version_id', $newDraft->id)->count());
     }
 
     private function makeUser(int $roleId, ?int $storeId = null): User

@@ -111,7 +111,7 @@ class HrSettingsNavigationTest extends TestCase
         );
         $this->assertSame('schedules', $nav['active_category']);
         $this->assertSame(
-            ['Control horario', 'Puestos de planificación', 'Tablets'],
+            ['Control horario', 'Horario y día operativo', 'Puestos de planificación', 'Tablets'],
             collect($nav['subtabs'])->pluck('label')->all()
         );
     }
@@ -169,10 +169,13 @@ class HrSettingsNavigationTest extends TestCase
 
         $nav = SettingsNavigation::hrNavigation();
         $this->assertSame(['schedules'], collect($nav['categories'])->pluck('key')->all());
-        $this->assertSame(['Control horario'], collect($nav['subtabs'])->pluck('label')->all());
+        $this->assertSame(
+            ['Control horario', 'Horario y día operativo'],
+            collect($nav['subtabs'])->pluck('label')->all()
+        );
 
-        // Una sola subpestaña: sin segunda fila de tabs.
-        $this->assertStringNotContainsString('aria-label="Apartados"', $page->getContent());
+        // Varias subpestañas del mismo permiso: fila de apartados visible.
+        $this->assertStringContainsString('aria-label="Apartados"', $page->getContent());
 
         $jobsUser = $this->makeUser($this->onlyJobPositions);
         $this->actingAs($jobsUser)->withSession(['company_id' => $this->company->id])
@@ -269,6 +272,7 @@ class HrSettingsNavigationTest extends TestCase
 
         $routes = [
             'settings.workforce.time-control' => 'Control horario',
+            'settings.workforce.store-operating-hours' => 'Horario y día operativo',
             'workforce.schedule-roles.index' => 'Puestos de planificación',
             'workforce.admin.devices' => 'Tablets',
             'settings.workforce.labor-policies' => 'Políticas laborales',

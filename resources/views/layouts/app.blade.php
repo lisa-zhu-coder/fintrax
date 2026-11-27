@@ -676,7 +676,7 @@
                     'hr.employees.view_own', 'hr.employees.view_store',
                     'hr.overtime.view_own', 'hr.overtime.view_store',
                     'hr.payroll.view', 'hr.payroll.upload', 'hr.payroll.send', 'hr.payroll.delete',
-                    'hr.vacations.view', 'hr.workforce_devices.manage', 'hr.workforce_punches.view', 'hr.workforce_schedules.view', 'hr.workforce_validations.view',
+                    'hr.vacations.view', 'hr.workforce_devices.manage', 'hr.workforce_punches.view', 'hr.workforce_schedules.view', 'hr.workforce_validations.view', 'hr.workforce_additional_hours.view',
                 ]))
                 {{-- RR.HH. (desplegable) --}}
                 <div>
@@ -708,6 +708,11 @@
                         <a href="{{ route('workforce.monthly-balances.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.monthly-balances.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
                             <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-4"/><path d="M12 15V8"/><path d="M16 15v-6"/></svg>
                             <span class="sidebar-submenu-text">Balance mensual</span></a>
+                        @endif
+                        @if(auth()->user()->hasPermission('hr.workforce_additional_hours.view'))
+                        <a href="{{ route('workforce.additional-hours.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.additional-hours.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
+                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/><path d="M16 4l2 2-2 2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                            <span class="sidebar-submenu-text">Horas adicionales</span></a>
                         @endif
                         @if(auth()->user()->hasPermission('hr.vacations.view'))
                         <a href="{{ route('vacations.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('vacations.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">

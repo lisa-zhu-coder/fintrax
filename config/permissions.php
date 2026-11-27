@@ -26,6 +26,11 @@ return [
         'archived_permanent_delete' => 'Eliminar definitivamente archivados',
         'correct' => 'Corregir',
         'request' => 'Solicitar',
+        'review' => 'Revisar',
+        'authorize' => 'Autorizar',
+        'propose' => 'Proponer',
+        'reconcile' => 'Conciliar',
+        'reopen' => 'Reabrir',
     ],
 
     'modules' => [
@@ -141,6 +146,7 @@ return [
                 ['key' => 'workforce_schedules', 'label' => 'Workforce · Horarios', 'actions' => ['view', 'edit']],
                 ['key' => 'workforce_punches', 'label' => 'Workforce · Fichajes', 'actions' => ['view', 'correct']],
                 ['key' => 'workforce_validations', 'label' => 'Workforce · Validación jornadas', 'actions' => ['view', 'propose', 'reconcile', 'reopen']],
+                ['key' => 'workforce_additional_hours', 'label' => 'Workforce · Horas adicionales', 'actions' => ['view', 'review', 'authorize']],
                 ['key' => 'workforce_devices', 'label' => 'Workforce · Tablets', 'actions' => ['manage']],
                 ['key' => 'workforce_pins', 'label' => 'Workforce · PIN empleados', 'actions' => ['manage']],
                 ['key' => 'workforce_reports', 'label' => 'Workforce · Informes', 'actions' => ['export']],

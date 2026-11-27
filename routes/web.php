@@ -320,6 +320,11 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::post('/workforce/monthly-balances/{balance}/recalculate', [\App\Http\Controllers\Workforce\MonthlyLaborBalanceController::class, 'recalculate'])->name('workforce.monthly-balances.recalculate');
     Route::post('/workforce/labor-periods/{period}/close', [\App\Http\Controllers\Workforce\MonthlyLaborBalanceController::class, 'close'])->name('workforce.monthly-balances.close');
     Route::post('/workforce/labor-periods/{period}/reopen', [\App\Http\Controllers\Workforce\MonthlyLaborBalanceController::class, 'reopen'])->name('workforce.monthly-balances.reopen');
+    Route::get('/workforce/additional-hours', [\App\Http\Controllers\Workforce\AdditionalHourController::class, 'index'])->name('workforce.additional-hours.index');
+    Route::post('/workforce/additional-hours/detect', [\App\Http\Controllers\Workforce\AdditionalHourController::class, 'detect'])->name('workforce.additional-hours.detect');
+    Route::get('/workforce/additional-hours/{case}', [\App\Http\Controllers\Workforce\AdditionalHourController::class, 'show'])->name('workforce.additional-hours.show');
+    Route::post('/workforce/additional-hours/{case}/start-review', [\App\Http\Controllers\Workforce\AdditionalHourController::class, 'startReview'])->name('workforce.additional-hours.start-review');
+    Route::post('/workforce/additional-hours/{case}/decide', [\App\Http\Controllers\Workforce\AdditionalHourController::class, 'decide'])->name('workforce.additional-hours.decide');
     Route::get('/workforce/corrections', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'index'])->name('workforce.corrections.index');
     Route::get('/workforce/workdays/{workday}/corrections/create', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'create'])->name('workforce.corrections.create');
     Route::post('/workforce/workdays/{workday}/corrections', [\App\Http\Controllers\Workforce\PunchCorrectionAdminController::class, 'store'])->name('workforce.corrections.store');

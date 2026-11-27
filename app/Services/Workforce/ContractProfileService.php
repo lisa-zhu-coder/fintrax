@@ -174,6 +174,14 @@ final class ContractProfileService
                 'after' => $assignment->toArray(),
             ]);
 
+            app(MonthlyLaborBalanceService::class)->markOutdatedForEmployeePeriod(
+                (int) $employee->company_id,
+                (int) $employee->id,
+                $from,
+                $actor,
+                'contract_assignment_changed',
+            );
+
             return $assignment;
         });
     }
@@ -491,6 +499,14 @@ final class ContractProfileService
                 ],
             ]);
 
+            app(MonthlyLaborBalanceService::class)->markOutdatedForEmployeePeriod(
+                (int) $employee->company_id,
+                (int) $employee->id,
+                $from,
+                $actor,
+                'contract_temporary_changed',
+            );
+
             return [
                 'temporary' => $temporary->load('profile'),
                 'return' => $return->load('profile'),
@@ -561,6 +577,16 @@ final class ContractProfileService
                 'before' => $before,
                 'after' => null,
             ]);
+
+            if ($fromStr) {
+                app(MonthlyLaborBalanceService::class)->markOutdatedForEmployeePeriod(
+                    (int) $temporary->company_id,
+                    $employeeId,
+                    CarbonImmutable::parse($fromStr),
+                    $actor,
+                    'contract_temporary_cancelled',
+                );
+            }
         });
     }
 

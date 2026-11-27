@@ -188,7 +188,16 @@ final class MonthlyLaborBalanceService
 
             $this->refreshPeriodStatus($period);
 
-            return $row->fresh();
+            $fresh = $row->fresh();
+            if (class_exists(AdditionalHourDetectionService::class)) {
+                try {
+                    app(AdditionalHourDetectionService::class)->syncFromBalance($fresh, $actor);
+                } catch (\Throwable) {
+                    // La detección no debe romper el cálculo del balance.
+                }
+            }
+
+            return $fresh;
         });
     }
 
@@ -222,6 +231,7 @@ final class MonthlyLaborBalanceService
         int $employeeId,
         CarbonImmutable|string $on,
         ?User $actor = null,
+        string $reason = 'source_changed',
     ): void {
         $bounds = $this->resolvePeriodBounds($on);
         $period = WorkforceLaborPeriod::query()
@@ -249,8 +259,59 @@ final class MonthlyLaborBalanceService
             'subject_type' => WorkforceMonthlyLaborBalance::class,
             'subject_id' => $current->id,
             'before' => null,
-            'after' => ['period_key' => $bounds['period_key'], 'reason' => 'source_changed'],
+            'after' => ['period_key' => $bounds['period_key'], 'reason' => $reason],
         ]);
+
+        if (app()->bound(AdditionalHourDetectionService::class)
+            || class_exists(AdditionalHourDetectionService::class)) {
+            try {
+                app(AdditionalHourDetectionService::class)->markOutdatedForBalance($current, $actor, $reason);
+            } catch (\Throwable) {
+                // La detección 4.4.4 puede no estar cableada en contextos parciales de test.
+            }
+        }
+    }
+
+    public function markOutdatedForOpenCompanyPeriods(
+        int $companyId,
+        ?User $actor = null,
+        string $reason = 'policy_changed',
+    ): void {
+        $balances = WorkforceMonthlyLaborBalance::query()
+            ->where('company_id', $companyId)
+            ->where('is_current', true)
+            ->where('status', '!=', MonthlyLaborBalanceStatus::CLOSED)
+            ->get();
+
+        foreach ($balances as $balance) {
+            if ($balance->period?->isClosed()) {
+                continue;
+            }
+            $period = WorkforceLaborPeriod::query()->find($balance->labor_period_id);
+            if ($period && $period->isClosed()) {
+                continue;
+            }
+
+            $balance->status = MonthlyLaborBalanceStatus::OUTDATED;
+            $balance->save();
+
+            WorkforceAuditLog::query()->create([
+                'company_id' => $companyId,
+                'actor_user_id' => $actor?->id,
+                'action' => 'monthly_labor_balance.marked_outdated',
+                'subject_type' => WorkforceMonthlyLaborBalance::class,
+                'subject_id' => $balance->id,
+                'before' => null,
+                'after' => ['period_key' => $balance->period_key, 'reason' => $reason],
+            ]);
+
+            if (class_exists(AdditionalHourDetectionService::class)) {
+                try {
+                    app(AdditionalHourDetectionService::class)->markOutdatedForBalance($balance, $actor, $reason);
+                } catch (\Throwable) {
+                }
+            }
+        }
     }
 
     public function refreshPeriodStatus(WorkforceLaborPeriod $period): WorkforceLaborPeriod
@@ -313,21 +374,79 @@ final class MonthlyLaborBalanceService
         $starts = $bounds['starts_on'];
         $ends = $bounds['ends_on'];
 
-        $policyResolved = $this->policies->resolvedRules($companyId, null, null, $starts);
-        $rules = $policyResolved['rules'] ?? [];
-        $balanceMethod = (string) data_get($rules, 'contractual_balance.method', 'period');
-
         $hireStart = $employee->start_date
             ? CarbonImmutable::parse($employee->start_date, 'Europe/Madrid')->startOfDay()
             : null;
         $effectiveStart = $hireStart && $hireStart->gt($starts) ? $hireStart : $starts;
+
+        $leaveEnd = $employee->end_date
+            ? CarbonImmutable::parse($employee->end_date, 'Europe/Madrid')->startOfDay()
+            : null;
+        $effectiveEnd = $leaveEnd && $leaveEnd->lt($ends) ? $leaveEnd : $ends;
+
+        if ($effectiveStart->gt($effectiveEnd)) {
+            $reviewReasons = ['Pendiente de revisión: el empleado no tiene vigencia laboral en el período.'];
+            $attributes = [
+                'labor_policy_id' => null,
+                'labor_policy_version' => null,
+                'contractual_seconds' => 0,
+                'contractual_resolved' => false,
+                'planned_seconds' => 0,
+                'registered_seconds' => 0,
+                'validated_seconds' => 0,
+                'computable_seconds' => 0,
+                'absence_included_seconds' => 0,
+                'absence_excluded_seconds' => 0,
+                'absence_neutral_seconds' => 0,
+                'absence_coverage_seconds' => 0,
+                'diff_computable_vs_contractual_seconds' => null,
+                'diff_planned_vs_contractual_seconds' => null,
+                'diff_computable_vs_planned_seconds' => 0,
+                'pending_days' => 0,
+                'ambiguous_days' => 0,
+                'ready_days' => 0,
+                'store_ids' => [],
+                'store_breakdown' => [],
+                'weekly_breakdown' => [],
+                'daily_result_ids' => [],
+                'review_reasons' => $reviewReasons,
+                'absence_snapshot' => [],
+                'inputs_snapshot' => [
+                    'balance_method' => 'period',
+                    'period_type' => $bounds['period_type'],
+                    'effective_start' => $effectiveStart->toDateString(),
+                    'effective_end' => $effectiveEnd->toDateString(),
+                    'policy_scope' => null,
+                    'days_with_daily_results' => 0,
+                    'algorithm_version' => self::ALGORITHM_VERSION,
+                ],
+                'status' => MonthlyLaborBalanceStatus::NEEDS_REVIEW,
+            ];
+
+            return [
+                'attributes' => $attributes,
+                'fingerprint' => $this->fingerprintFromAttributes($attributes),
+            ];
+        }
+
+        $assignment = $this->contracts->resolveForEmployee($employee, $effectiveStart);
+        $primaryStoreId = $employee->stores()->orderBy('stores.id')->value('stores.id');
+        $primaryStoreId = $primaryStoreId !== null ? (int) $primaryStoreId : null;
+        $policyResolved = $this->policies->resolvedRules(
+            $companyId,
+            $primaryStoreId,
+            $assignment?->contract_profile_id ? (int) $assignment->contract_profile_id : null,
+            $effectiveStart,
+        );
+        $rules = $policyResolved['rules'] ?? [];
+        $balanceMethod = (string) data_get($rules, 'contractual_balance.method', 'period');
 
         $dailyRows = WorkforceDailyLaborResult::query()
             ->where('company_id', $companyId)
             ->where('employee_id', $employee->id)
             ->where('is_current', true)
             ->whereDate('work_date', '>=', $effectiveStart->toDateString())
-            ->whereDate('work_date', '<=', $ends->toDateString())
+            ->whereDate('work_date', '<=', $effectiveEnd->toDateString())
             ->orderBy('work_date')
             ->get();
 
@@ -335,7 +454,7 @@ final class MonthlyLaborBalanceService
             ->where('company_id', $companyId)
             ->where('employee_id', $employee->id)
             ->whereDate('work_date', '>=', $effectiveStart->toDateString())
-            ->whereDate('work_date', '<=', $ends->toDateString())
+            ->whereDate('work_date', '<=', $effectiveEnd->toDateString())
             ->get()
             ->groupBy(fn ($v) => $v->work_date->toDateString().'|'.$v->store_id);
 
@@ -408,7 +527,7 @@ final class MonthlyLaborBalanceService
         $absenceAgg = $this->aggregateAbsences(
             $employee,
             $effectiveStart,
-            $ends,
+            $effectiveEnd,
             $dailyRows,
             $storeBreakdown,
         );
@@ -417,7 +536,7 @@ final class MonthlyLaborBalanceService
         $contractual = $this->resolveContractualObligation(
             $employee,
             $effectiveStart,
-            $ends,
+            $effectiveEnd,
             $balanceMethod,
             $reviewReasons,
         );
@@ -442,7 +561,7 @@ final class MonthlyLaborBalanceService
         $weekly = $this->buildWeeklyBreakdown(
             $employee,
             $effectiveStart,
-            $ends,
+            $effectiveEnd,
             $dailyRows,
             $absenceAgg['by_date'],
             $contractual['by_date'],
@@ -485,7 +604,12 @@ final class MonthlyLaborBalanceService
                 'balance_method' => $balanceMethod,
                 'period_type' => $bounds['period_type'],
                 'effective_start' => $effectiveStart->toDateString(),
+                'effective_end' => $effectiveEnd->toDateString(),
                 'policy_scope' => $policyResolved['scope'] ?? null,
+                'policy_id' => $policyResolved['policy_id'] ?? null,
+                'policy_version' => $policyResolved['version'] ?? null,
+                'contract_profile_id' => $assignment?->contract_profile_id,
+                'primary_store_id' => $primaryStoreId,
                 'days_with_daily_results' => count($daysWithActivity),
                 'algorithm_version' => self::ALGORITHM_VERSION,
             ],
@@ -531,16 +655,6 @@ final class MonthlyLaborBalanceService
         foreach ($deferredWeeks as $weekMonday => $daysInPeriod) {
             $weekStart = CarbonImmutable::parse($weekMonday, 'Europe/Madrid')->startOfDay();
             $weekEnd = $weekStart->addDays(6);
-            $weeklyHours = $this->contracts->weeklyHoursFor($employee, $weekStart);
-
-            if ($weeklyHours === null) {
-                $localReview[] = 'Pendiente de revisión: sin jornada contractual el '.$weekMonday.'.';
-                foreach ($daysInPeriod as $d) {
-                    $byDate[$d] = 0;
-                }
-
-                continue;
-            }
 
             $weekFullyInside = $weekStart->gte($starts) && $weekEnd->lte($ends);
             $hasFixedSomewhere = false;
@@ -553,6 +667,7 @@ final class MonthlyLaborBalanceService
 
             if (! $hasFixedSomewhere) {
                 // Sin distribución diaria: atribuir por Mon–Vie del tramo en el mes (calendario).
+                // Respetar cambios contractuales a mitad de semana día a día.
                 // No usar ×4 ni inventar 8h.
                 $weekdayKeys = [];
                 foreach ($daysInPeriod as $dateKey) {
@@ -579,16 +694,32 @@ final class MonthlyLaborBalanceService
                     continue;
                 }
 
-                $seconds = (int) round($weeklyHours * 3600 * (count($weekdayKeys) / 5));
-                $total += $seconds;
-                $share = intdiv($seconds, count($weekdayKeys));
-                $remainder = $seconds - ($share * count($weekdayKeys));
+                $seconds = 0;
+                $missing = false;
                 foreach ($daysInPeriod as $d) {
                     $byDate[$d] = 0;
                 }
-                foreach ($weekdayKeys as $i => $dateKey) {
-                    $byDate[$dateKey] = $share + ($i === 0 ? $remainder : 0);
+                foreach ($weekdayKeys as $dateKey) {
+                    $day = CarbonImmutable::parse($dateKey, 'Europe/Madrid')->startOfDay();
+                    $weeklyHours = $this->contracts->weeklyHoursFor($employee, $day);
+                    if ($weeklyHours === null) {
+                        $missing = true;
+                        $byDate[$dateKey] = 0;
+
+                        continue;
+                    }
+                    $daySeconds = (int) round(($weeklyHours / 5) * 3600);
+                    $byDate[$dateKey] = $daySeconds;
+                    $seconds += $daySeconds;
                 }
+
+                if ($missing && $seconds === 0) {
+                    $localReview[] = 'Pendiente de revisión: sin jornada contractual el '.$weekMonday.'.';
+
+                    continue;
+                }
+
+                $total += $seconds;
 
                 continue;
             }
@@ -700,7 +831,16 @@ final class MonthlyLaborBalanceService
                 $minutes = $this->coverage->absenceCoveredMinutes($absence, max(1, $dailyRef), $starts, $ends);
             }
 
-            $flags = $absence->type?->effectiveFlags((int) $employee->company_id, $absence->starts_on) ?? [];
+            $rangeStart = CarbonImmutable::parse($absence->starts_on)->max($starts)->startOfDay();
+            $rangeEnd = CarbonImmutable::parse($absence->ends_on)->min($ends)->startOfDay();
+            $storeId = (int) ($storeByVersion[(int) $absence->plan_version_id] ?? 0);
+            $assignmentOnStart = $this->contracts->resolveForEmployee($employee, $rangeStart);
+            $flags = $absence->type?->effectiveFlags(
+                (int) $employee->company_id,
+                $absence->starts_on,
+                $storeId > 0 ? $storeId : null,
+                $assignmentOnStart?->contract_profile_id ? (int) $assignmentOnStart->contract_profile_id : null,
+            ) ?? [];
             $group = $flags['counter_group'] ?? null;
             if (
                 ($group === null || $group === '' || $group === 'neutral')
@@ -715,8 +855,6 @@ final class MonthlyLaborBalanceService
                 $group = 'neutral';
             }
 
-            $rangeStart = CarbonImmutable::parse($absence->starts_on)->max($starts)->startOfDay();
-            $rangeEnd = CarbonImmutable::parse($absence->ends_on)->min($ends)->startOfDay();
             $days = max(1, (int) $rangeStart->diffInDays($rangeEnd) + 1);
             $perDay = intdiv($minutes * 60, $days); // convert min→sec split
             $minutesSeconds = $minutes * 60;
@@ -758,7 +896,6 @@ final class MonthlyLaborBalanceService
                 }
             }
 
-            $storeId = (int) ($storeByVersion[(int) $absence->plan_version_id] ?? 0);
             if ($storeId > 0) {
                 if (! isset($storeBreakdown[$storeId])) {
                     $storeBreakdown[$storeId] = [
@@ -897,29 +1034,114 @@ final class MonthlyLaborBalanceService
         CarbonImmutable $ends,
         ?User $actor,
     ): void {
-        $storeIds = $employee->stores()->pluck('stores.id');
-        if ($storeIds->isEmpty()) {
+        $companyId = (int) $employee->company_id;
+        $employeeId = (int) $employee->id;
+
+        $hireStart = $employee->start_date
+            ? CarbonImmutable::parse($employee->start_date, 'Europe/Madrid')->startOfDay()
+            : null;
+        $effectiveStart = $hireStart && $hireStart->gt($starts) ? $hireStart : $starts;
+        $leaveEnd = $employee->end_date
+            ? CarbonImmutable::parse($employee->end_date, 'Europe/Madrid')->startOfDay()
+            : null;
+        $effectiveEnd = $leaveEnd && $leaveEnd->lt($ends) ? $leaveEnd : $ends;
+        if ($effectiveStart->gt($effectiveEnd)) {
             return;
         }
 
-        for ($day = $starts; $day->lte($ends); $day = $day->addDay()) {
+        for ($day = $effectiveStart; $day->lte($effectiveEnd); $day = $day->addDay()) {
+            $storeIds = $this->storeIdsWithActivity($companyId, $employeeId, $day);
             foreach ($storeIds as $storeId) {
-                $existing = $this->daily->currentFor(
-                    (int) $employee->company_id,
-                    (int) $storeId,
-                    (int) $employee->id,
-                    $day,
-                );
+                $existing = $this->daily->currentFor($companyId, $storeId, $employeeId, $day);
                 if ($existing) {
                     continue;
                 }
-                $this->daily->calculate($employee, (int) $storeId, $day, $actor, false);
+                $this->daily->calculate($employee, $storeId, $day, $actor, false);
             }
         }
     }
 
+    /**
+     * @return list<int>
+     */
+    private function storeIdsWithActivity(int $companyId, int $employeeId, CarbonImmutable $day): array
+    {
+        $date = $day->toDateString();
+        $ids = [];
+
+        $fromWorkdays = DB::table('workforce_workdays')
+            ->where('company_id', $companyId)
+            ->where('employee_id', $employeeId)
+            ->whereDate('opened_at', $date)
+            ->pluck('store_id');
+        foreach ($fromWorkdays as $id) {
+            $ids[(int) $id] = true;
+        }
+
+        $fromValidations = WorkforceWorkdayValidation::query()
+            ->where('company_id', $companyId)
+            ->where('employee_id', $employeeId)
+            ->whereDate('work_date', $date)
+            ->pluck('store_id');
+        foreach ($fromValidations as $id) {
+            $ids[(int) $id] = true;
+        }
+
+        $fromExisting = WorkforceDailyLaborResult::query()
+            ->where('company_id', $companyId)
+            ->where('employee_id', $employeeId)
+            ->where('is_current', true)
+            ->whereDate('work_date', $date)
+            ->pluck('store_id');
+        foreach ($fromExisting as $id) {
+            $ids[(int) $id] = true;
+        }
+
+        $versionIds = WorkforceSchedulePlanVersion::query()
+            ->where('status', 'published')
+            ->whereHas('plan', function ($q) use ($companyId, $date) {
+                $q->where('company_id', $companyId)
+                    ->whereDate('period_start', '<=', $date)
+                    ->whereDate('period_end', '>=', $date);
+            })
+            ->with('plan:id,store_id')
+            ->get();
+
+        $dayStart = $day->startOfDay();
+        $dayEnd = $day->endOfDay();
+        foreach ($versionIds as $version) {
+            $storeId = (int) ($version->plan?->store_id ?? 0);
+            if ($storeId <= 0) {
+                continue;
+            }
+            $shiftIds = DB::table('workforce_schedule_shifts')
+                ->where('plan_version_id', $version->id)
+                ->where('employee_id', $employeeId)
+                ->pluck('id');
+            $hasShift = $shiftIds->isNotEmpty() && DB::table('workforce_schedule_shift_slots')
+                ->whereIn('schedule_shift_id', $shiftIds)
+                ->where('starts_at', '<=', $dayEnd->toDateTimeString())
+                ->where('ends_at', '>=', $dayStart->toDateTimeString())
+                ->exists();
+            $hasAbsence = WorkforceScheduleAbsence::query()
+                ->where('plan_version_id', $version->id)
+                ->where('employee_id', $employeeId)
+                ->whereDate('starts_on', '<=', $date)
+                ->whereDate('ends_on', '>=', $date)
+                ->exists();
+            if ($hasShift || $hasAbsence) {
+                $ids[$storeId] = true;
+            }
+        }
+
+        return array_values(array_map('intval', array_keys($ids)));
+    }
+
     private function fingerprint(WorkforceMonthlyLaborBalance $row): string
     {
+        $inputs = is_array($row->inputs_snapshot) ? $row->inputs_snapshot : [];
+        $absenceSnap = is_array($row->absence_snapshot) ? $row->absence_snapshot : [];
+
         return $this->fingerprintFromAttributes([
             'contractual_seconds' => $row->contractual_seconds,
             'contractual_resolved' => (bool) $row->contractual_resolved,
@@ -942,8 +1164,12 @@ final class MonthlyLaborBalanceService
             'status' => $row->status === MonthlyLaborBalanceStatus::OUTDATED
                 ? null
                 : $row->status,
-            // Desgloses grandes se omiten del fingerprint: bastan métricas + ids diarios.
             'store_ids' => array_values(array_map('intval', $row->store_ids ?? [])),
+            'labor_policy_id' => $row->labor_policy_id,
+            'labor_policy_version' => $row->labor_policy_version,
+            'algorithm_version' => (int) ($row->algorithm_version ?? self::ALGORITHM_VERSION),
+            'inputs_snapshot' => $inputs,
+            'absence_snapshot' => $absenceSnap,
         ]);
     }
 
@@ -952,6 +1178,8 @@ final class MonthlyLaborBalanceService
      */
     private function fingerprintFromAttributes(array $attributes): string
     {
+        $inputs = is_array($attributes['inputs_snapshot'] ?? null) ? $attributes['inputs_snapshot'] : [];
+        $absenceSnap = is_array($attributes['absence_snapshot'] ?? null) ? $attributes['absence_snapshot'] : [];
         $stable = [
             'contractual_seconds' => $attributes['contractual_seconds'] ?? null,
             'contractual_resolved' => (bool) ($attributes['contractual_resolved'] ?? false),
@@ -973,6 +1201,16 @@ final class MonthlyLaborBalanceService
             'review_reasons' => array_values($attributes['review_reasons'] ?? []),
             'status' => $attributes['status'] ?? null,
             'store_ids' => array_values(array_map('intval', $attributes['store_ids'] ?? [])),
+            'labor_policy_id' => $attributes['labor_policy_id'] ?? null,
+            'labor_policy_version' => $attributes['labor_policy_version'] ?? null,
+            'algorithm_version' => (int) ($attributes['algorithm_version']
+                ?? data_get($inputs, 'algorithm_version', self::ALGORITHM_VERSION)),
+            'balance_method' => (string) ($inputs['balance_method'] ?? ''),
+            'effective_start' => (string) ($inputs['effective_start'] ?? ''),
+            'effective_end' => (string) ($inputs['effective_end'] ?? ''),
+            'policy_scope' => (string) ($inputs['policy_scope'] ?? ''),
+            'contract_profile_id' => $inputs['contract_profile_id'] ?? null,
+            'absence_fingerprint' => hash('sha256', json_encode($absenceSnap, JSON_THROW_ON_ERROR)),
         ];
         ksort($stable);
 

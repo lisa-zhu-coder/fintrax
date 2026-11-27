@@ -90,12 +90,17 @@ class WorkforceAbsenceType extends Model
     }
 
     /**
-     * Flags efectivos aplicando la regla vigente más reciente.
+     * Flags efectivos aplicando la regla vigente más específica.
+     * Precedencia: store+profile → profile → store → company → global.
      *
      * @return array<string, mixed>
      */
-    public function effectiveFlags(?int $companyId = null, ?\DateTimeInterface $on = null): array
-    {
+    public function effectiveFlags(
+        ?int $companyId = null,
+        ?\DateTimeInterface $on = null,
+        ?int $storeId = null,
+        ?int $contractProfileId = null,
+    ): array {
         $base = [
             'is_justified' => $this->is_justified,
             'counts_as_effective_work' => $this->counts_as_effective_work,
@@ -118,21 +123,48 @@ class WorkforceAbsenceType extends Model
 
         $onDate = $on ? $on->format('Y-m-d') : now()->toDateString();
 
-        $rule = $this->rules()
-            ->when($companyId, fn ($q) => $q->where(function ($inner) use ($companyId) {
-                $inner->whereNull('company_id')->orWhere('company_id', $companyId);
-            }))
-            ->where(function ($q) use ($onDate) {
-                $q->whereNull('valid_from')->orWhere('valid_from', '<=', $onDate);
-            })
-            ->where(function ($q) use ($onDate) {
-                $q->whereNull('valid_to')->orWhere('valid_to', '>=', $onDate);
-            })
-            ->orderByDesc('contract_profile_id')
-            ->orderByDesc('store_id')
-            ->orderByDesc('company_id')
-            ->orderByDesc('valid_from')
-            ->first();
+        $scopes = [];
+        if ($contractProfileId && $storeId) {
+            $scopes[] = ['store_id' => $storeId, 'contract_profile_id' => $contractProfileId];
+        }
+        if ($contractProfileId) {
+            $scopes[] = ['store_id' => null, 'contract_profile_id' => $contractProfileId];
+        }
+        if ($storeId) {
+            $scopes[] = ['store_id' => $storeId, 'contract_profile_id' => null];
+        }
+        $scopes[] = ['store_id' => null, 'contract_profile_id' => null];
+
+        $rule = null;
+        foreach ($scopes as $scope) {
+            $q = $this->rules()
+                ->when($companyId, fn ($inner) => $inner->where(function ($w) use ($companyId) {
+                    $w->whereNull('company_id')->orWhere('company_id', $companyId);
+                }))
+                ->where(function ($w) use ($onDate) {
+                    $w->whereNull('valid_from')->orWhere('valid_from', '<=', $onDate);
+                })
+                ->where(function ($w) use ($onDate) {
+                    $w->whereNull('valid_to')->orWhere('valid_to', '>=', $onDate);
+                });
+
+            if ($scope['store_id'] === null) {
+                $q->whereNull('store_id');
+            } else {
+                $q->where('store_id', $scope['store_id']);
+            }
+            if ($scope['contract_profile_id'] === null) {
+                $q->whereNull('contract_profile_id');
+            } else {
+                $q->where('contract_profile_id', $scope['contract_profile_id']);
+            }
+
+            $found = $q->orderByDesc('company_id')->orderByDesc('valid_from')->first();
+            if ($found) {
+                $rule = $found;
+                break;
+            }
+        }
 
         if ($rule && is_array($rule->flag_overrides)) {
             $merged = array_merge($base, $rule->flag_overrides);

@@ -67,7 +67,14 @@ final class ScheduleCoverageService
 
         foreach ($absences as $absence) {
             $minutes = $this->absenceCoveredMinutes($absence, $dailyRef, $weekStart, $weekEnd);
-            $flags = $absence->type?->effectiveFlags((int) $employee->company_id, $absence->starts_on) ?? [];
+            $storeId = (int) ($version->plan?->store_id ?? $absence->store_id ?? 0);
+            $assignment = app(ContractProfileService::class)->resolveForEmployee($employee, CarbonImmutable::parse($absence->starts_on));
+            $flags = $absence->type?->effectiveFlags(
+                (int) $employee->company_id,
+                $absence->starts_on,
+                $storeId > 0 ? $storeId : null,
+                $assignment?->contract_profile_id ? (int) $assignment->contract_profile_id : null,
+            ) ?? [];
             $group = $flags['counter_group'] ?? null;
 
             // Compatibilidad legacy: bloque injustificado no cubierto → excluded

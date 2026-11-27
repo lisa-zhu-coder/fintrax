@@ -218,6 +218,12 @@ final class LaborPolicyService
                 'after' => $policy->toArray(),
             ]);
 
+            app(MonthlyLaborBalanceService::class)->markOutdatedForOpenCompanyPeriods(
+                $companyId,
+                $actor,
+                'labor_policy_published',
+            );
+
             return $policy;
         });
     }

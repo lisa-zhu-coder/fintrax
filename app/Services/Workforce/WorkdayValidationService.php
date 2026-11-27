@@ -2,6 +2,7 @@
 
 namespace App\Services\Workforce;
 
+use App\Models\Employee;
 use App\Models\User;
 use App\Models\WorkforceAuditLog;
 use App\Models\WorkforcePunchCorrection;
@@ -51,10 +52,11 @@ final class WorkdayValidationService
                 ? WorkforceWorkday::query()->with(['punchEvents', 'corrections'])->find($input['workday_id'])
                 : ($row->workday_id ? WorkforceWorkday::query()->with(['punchEvents', 'corrections'])->find($row->workday_id) : null);
 
+            $workDate = CarbonImmutable::parse($input['work_date'], WorkforceDateTime::DEFAULT_TZ);
             $version = $this->matching->resolvePlanVersionForDate(
                 (int) $input['company_id'],
                 (int) $input['store_id'],
-                CarbonImmutable::parse($input['work_date'])
+                $workDate
             );
 
             $match = $workday
@@ -63,10 +65,14 @@ final class WorkdayValidationService
                     (int) $input['company_id'],
                     (int) $input['store_id'],
                     (int) $input['employee_id'],
-                    CarbonImmutable::parse($input['work_date'])->startOfDay(),
-                    CarbonImmutable::parse($input['work_date'])->endOfDay(),
+                    $workDate->setTime(0, 0),
+                    $workDate->setTime(23, 59, 59),
                     $version,
                 );
+
+            $manualWithoutPunches = (bool) ($input['manual_without_punches'] ?? false);
+            $withoutWorkday = ! $workday;
+            $plannedDayShiftIds = $this->plannedShiftIdsFromSnapshot($match['planned_snapshot'] ?? []);
 
             $confirmed = $input['confirmed_schedule_shift_ids'] ?? null;
             $matchStatus = $match['match_status'];
@@ -75,28 +81,78 @@ final class WorkdayValidationService
             if (is_array($confirmed) && $confirmed !== []) {
                 if ($match['match_status'] === ValidationMatchStatus::AMBIGUOUS
                     || $match['match_status'] === ValidationMatchStatus::MATCHED
-                    || $match['match_status'] === ValidationMatchStatus::UNMATCHED) {
-                    // Solo se confirma sobre candidatos reales; unmatched sin candidatos falla.
-                    if ($match['candidates'] === []) {
+                    || $match['match_status'] === ValidationMatchStatus::UNMATCHED
+                    || ($manualWithoutPunches || $withoutWorkday)) {
+                    // Sin fichajes: los turnos válidos son los planificados del día (snapshot),
+                    // no solo el solape por ventana de fichaje (que puede diferir o estar vacío).
+                    $allowedCandidates = $match['candidates'];
+                    if (($manualWithoutPunches || $withoutWorkday) && $plannedDayShiftIds !== []) {
+                        $allowedCandidates = $this->candidatesForPlannedShiftIds(
+                            $plannedDayShiftIds,
+                            $match['candidates'],
+                            $match['planned_snapshot'] ?? []
+                        );
+                    }
+
+                    if ($allowedCandidates === [] && ! ($manualWithoutPunches || $withoutWorkday)) {
                         throw ValidationException::withMessages([
                             'confirmed_schedule_shift_ids' => 'No hay turnos candidatos que confirmar para esta jornada.',
                         ]);
                     }
-                    try {
-                        $confirmedIds = $this->matching->assertConfirmable($confirmed, $match['candidates']);
-                        $matchStatus = ValidationMatchStatus::CONFIRMED;
-                    } catch (\InvalidArgumentException $e) {
-                        throw ValidationException::withMessages([
-                            'confirmed_schedule_shift_ids' => $e->getMessage(),
-                        ]);
+
+                    if ($allowedCandidates === [] && ($manualWithoutPunches || $withoutWorkday)) {
+                        // Confirmación/propuesta sin plan: no asociar turno arbitrario.
+                        $confirmedIds = null;
+                    } else {
+                        try {
+                            $confirmedIds = $this->matching->assertConfirmable($confirmed, $allowedCandidates);
+                            $matchStatus = ValidationMatchStatus::CONFIRMED;
+                        } catch (\InvalidArgumentException $e) {
+                            // Si la UI envió IDs obsoletos (p. ej. tras republicar) y hay un único
+                            // turno planificado ese día, usar esa referencia estable.
+                            if (($manualWithoutPunches || $withoutWorkday) && count($plannedDayShiftIds) === 1) {
+                                $confirmedIds = $plannedDayShiftIds;
+                                $matchStatus = ValidationMatchStatus::CONFIRMED;
+                            } elseif (($manualWithoutPunches || $withoutWorkday) && $plannedDayShiftIds !== []) {
+                                $intersect = array_values(array_intersect(
+                                    array_map('intval', $confirmed),
+                                    $plannedDayShiftIds
+                                ));
+                                if ($intersect !== []) {
+                                    $confirmedIds = $intersect;
+                                    $matchStatus = ValidationMatchStatus::CONFIRMED;
+                                } else {
+                                    throw ValidationException::withMessages([
+                                        'confirmed_schedule_shift_ids' => $e->getMessage(),
+                                    ]);
+                                }
+                            } else {
+                                throw ValidationException::withMessages([
+                                    'confirmed_schedule_shift_ids' => $e->getMessage(),
+                                ]);
+                            }
+                        }
                     }
                 }
             } elseif ($match['match_status'] === ValidationMatchStatus::MATCHED) {
                 $confirmedIds = [(int) $match['candidates'][0]['schedule_shift_id']];
             } elseif ($match['match_status'] === ValidationMatchStatus::AMBIGUOUS) {
-                throw ValidationException::withMessages([
-                    'confirmed_schedule_shift_ids' => 'La asociación es ambigua: confirma manualmente el turno aplicable.',
-                ]);
+                if ($manualWithoutPunches && count($plannedDayShiftIds) === 1) {
+                    $confirmedIds = $plannedDayShiftIds;
+                    $matchStatus = ValidationMatchStatus::CONFIRMED;
+                } elseif ($manualWithoutPunches && $plannedDayShiftIds !== []) {
+                    // Varios turnos el mismo día sin fichajes: asociar todos los planificados del día
+                    // (referencia estable); no exigir coincidencia con fichajes inexistentes.
+                    $confirmedIds = $plannedDayShiftIds;
+                    $matchStatus = ValidationMatchStatus::CONFIRMED;
+                } else {
+                    throw ValidationException::withMessages([
+                        'confirmed_schedule_shift_ids' => 'La asociación es ambigua: confirma manualmente el turno aplicable.',
+                    ]);
+                }
+            } elseif ($manualWithoutPunches && count($plannedDayShiftIds) === 1) {
+                $confirmedIds = $plannedDayShiftIds;
+                $matchStatus = ValidationMatchStatus::CONFIRMED;
             }
 
             $before = $row->toArray();
@@ -214,12 +270,141 @@ final class WorkdayValidationService
         });
     }
 
+    /**
+     * Confirma una jornada usando horas validadas sin crear ni alterar fichajes.
+     * Obligatorio cuando faltan fichajes (u hay fichaje incompleto) y el responsable aporta motivo.
+     *
+     * @param  array{
+     *   company_id: int,
+     *   store_id: int,
+     *   employee_id: int,
+     *   work_date: string,
+     *   workday_id?: int|null,
+     *   proposal_intervals?: list<array>,
+     *   proposal_breaks?: list<array>,
+     *   confirmed_schedule_shift_ids?: list<int>,
+     *   reason: string,
+     *   notes?: string|null,
+     *   lock_version?: int|null,
+     *   acknowledge_non_working?: bool
+     * }  $input
+     */
+    public function confirmManualWithoutPunches(User $actor, array $input): WorkforceWorkdayValidation
+    {
+        $reason = trim((string) ($input['reason'] ?? ''));
+        if (mb_strlen($reason) < 5) {
+            throw ValidationException::withMessages([
+                'reason' => 'Indique el motivo (mín. 5 caracteres), p. ej. «Olvido de fichaje».',
+            ]);
+        }
+
+        $this->assertPeriodOpenForMutation(
+            (int) $input['company_id'],
+            (string) $input['work_date']
+        );
+
+        return DB::transaction(function () use ($actor, $input, $reason) {
+            $existing = WorkforceWorkdayValidation::query()
+                ->where('company_id', $input['company_id'])
+                ->where('store_id', $input['store_id'])
+                ->where('employee_id', $input['employee_id'])
+                ->whereDate('work_date', $input['work_date'])
+                ->lockForUpdate()
+                ->first();
+
+            if ($existing?->status === ValidationStatus::RECONCILED) {
+                throw ValidationException::withMessages(['status' => 'Esta jornada ya está conciliada.']);
+            }
+            if ($existing?->status === ValidationStatus::CORRECTION_PENDING) {
+                throw ValidationException::withMessages(['status' => 'Tiene correcciones pendientes']);
+            }
+
+            $resolvedInput = $this->resolveManualConfirmShiftIds($input);
+
+            // propose() valida el lock_version de entrada y lo incrementa.
+            $validation = $this->propose($actor, array_merge($resolvedInput, [
+                'notes' => $input['notes'] ?? null,
+                'manual_without_punches' => true,
+            ]));
+
+            /** @var WorkforceWorkdayValidation $locked */
+            $locked = WorkforceWorkdayValidation::query()->whereKey($validation->id)->lockForUpdate()->firstOrFail();
+
+            $intervals = array_values(array_filter(
+                $locked->proposal_intervals ?? [],
+                fn ($i) => is_array($i) && (! empty($i['start']) || ! empty($i['starts_at'])) && (! empty($i['end']) || ! empty($i['ends_at']))
+            ));
+            $plannedIntervals = $locked->planned_snapshot['intervals'] ?? [];
+            $plannedAbsences = $locked->planned_snapshot['absences'] ?? [];
+            $acknowledgeNonWorking = (bool) ($input['acknowledge_non_working'] ?? false)
+                || ($intervals === [] && $plannedIntervals === [] && $plannedAbsences !== []);
+
+            if ($intervals === [] && ! $acknowledgeNonWorking) {
+                throw ValidationException::withMessages([
+                    'proposal_intervals' => 'Complete las horas validadas (o seleccione las planificadas) antes de confirmar.',
+                ]);
+            }
+
+            if ($intervals !== []) {
+                $this->assertValidProposalIntervals($intervals);
+            }
+
+            // No inventar fichajes: si hay workday, solo se usa como referencia; no se muta.
+            $workday = $locked->workday_id
+                ? WorkforceWorkday::query()->with(['punchEvents', 'corrections'])->find($locked->workday_id)
+                : null;
+            if ($workday) {
+                $resolved = $this->effective->resolve($workday);
+                if ($resolved['pending_corrections']->isNotEmpty()) {
+                    throw ValidationException::withMessages(['status' => 'Corrección pendiente de aprobación']);
+                }
+            }
+
+            $before = $locked->toArray();
+            $flags = array_values(array_unique(array_merge(
+                $locked->incident_flags ?? [],
+                [$acknowledgeNonWorking ? 'confirmed_non_working_day' : 'manual_confirmation_without_punches']
+            )));
+            $locked->incident_flags = $flags;
+            $locked->proposal_intervals = $intervals;
+            if (array_key_exists('proposal_breaks', $input)) {
+                $locked->proposal_breaks = $input['proposal_breaks'];
+            }
+            $locked->duration_seconds = $this->durationSecondsFromProposal($intervals, $locked->proposal_breaks ?? []);
+            $baseNotes = is_string($locked->notes) ? preg_replace('/\n?Motivo:\s*.+$/u', '', $locked->notes) : '';
+            $locked->notes = trim(($baseNotes ? rtrim($baseNotes)."\n" : '').'Motivo: '.$reason);
+            $locked->status = ValidationStatus::RECONCILED;
+            $locked->reconciled_by = $actor->id;
+            $locked->reconciled_at = now();
+            $locked->lock_version = (int) $locked->lock_version + 1;
+            $locked->save();
+
+            $after = array_merge($locked->toArray(), [
+                'manual_reason' => $reason,
+                'manual_confirmation' => true,
+                'approved_intervals' => $intervals,
+                'approved_breaks' => $locked->proposal_breaks ?? [],
+            ]);
+
+            $this->recordEvent($locked, $actor, 'manual_confirm_without_punches', $before, $after);
+            $this->audit($locked, $actor, 'validation.manual_confirmed_without_punches', $before, $after);
+
+            $this->recalculateDailyAfterValidation($locked, $actor);
+
+            return $locked->fresh(['events']);
+        });
+    }
+
     public function reconcile(User $actor, WorkforceWorkdayValidation $validation, ?int $lockVersion = null): WorkforceWorkdayValidation
     {
         return DB::transaction(function () use ($actor, $validation, $lockVersion) {
             /** @var WorkforceWorkdayValidation $locked */
             $locked = WorkforceWorkdayValidation::query()->whereKey($validation->id)->lockForUpdate()->firstOrFail();
             $this->assertLock($locked, $lockVersion);
+            $this->assertPeriodOpenForMutation(
+                (int) $locked->company_id,
+                CarbonImmutable::parse($locked->work_date)->toDateString()
+            );
 
             if ($locked->status === ValidationStatus::RECONCILED) {
                 throw ValidationException::withMessages(['status' => 'Esta jornada ya está conciliada.']);
@@ -231,6 +416,12 @@ final class WorkdayValidationService
             }
 
             $before = $locked->toArray();
+            if (! empty($locked->proposal_intervals)) {
+                $locked->duration_seconds = $this->durationSecondsFromProposal(
+                    $locked->proposal_intervals,
+                    $locked->proposal_breaks ?? []
+                );
+            }
             $locked->status = ValidationStatus::RECONCILED;
             $locked->reconciled_by = $actor->id;
             $locked->reconciled_at = now();
@@ -239,6 +430,8 @@ final class WorkdayValidationService
 
             $this->recordEvent($locked, $actor, 'reconcile', $before, $locked->toArray());
             $this->audit($locked, $actor, 'validation.reconciled', $before, $locked->toArray());
+
+            $this->recalculateDailyAfterValidation($locked, $actor);
 
             return $locked->fresh();
         });
@@ -427,7 +620,8 @@ final class WorkdayValidationService
         }
 
         if (! $row->workday_id) {
-            return ['ok' => false, 'reason' => 'Sin fichajes — requiere revisión individual'];
+            // Bulk / reconcile estándar: no. Usar confirmación manual con motivo.
+            return ['ok' => false, 'reason' => 'Sin fichajes — use confirmación manual con motivo'];
         }
 
         $workday = WorkforceWorkday::query()->with(['punchEvents', 'corrections'])->find($row->workday_id);
@@ -436,11 +630,11 @@ final class WorkdayValidationService
         }
 
         $resolved = $this->effective->resolve($workday);
-        if (! $resolved['hours_consolidated']) {
-            return ['ok' => false, 'reason' => 'Horas no consolidadas o con incidencias'];
-        }
         if ($resolved['pending_corrections']->isNotEmpty()) {
             return ['ok' => false, 'reason' => 'Corrección pendiente de aprobación'];
+        }
+        if (! $resolved['hours_consolidated']) {
+            return ['ok' => false, 'reason' => 'Horas no consolidadas — use confirmación manual con motivo'];
         }
 
         // Si hay propuesta, debe coincidir con el efectivo (sin diferir silenciosamente)
@@ -458,7 +652,7 @@ final class WorkdayValidationService
         ], true)) {
             // with_differences only if proposal equals effective after corrections
             if ($row->status === ValidationStatus::WITH_INCIDENT) {
-                return ['ok' => false, 'reason' => 'Con incidencia abierta'];
+                return ['ok' => false, 'reason' => 'Con incidencia abierta — use confirmación manual con motivo'];
             }
         }
 
@@ -467,6 +661,24 @@ final class WorkdayValidationService
         }
 
         return ['ok' => true, 'reason' => ''];
+    }
+
+    /**
+     * ¿La fila requiere el flujo de confirmación manual (motivo obligatorio)?
+     */
+    public function requiresManualConfirmation(WorkforceWorkdayValidation $row): bool
+    {
+        if (! $row->workday_id) {
+            return true;
+        }
+        $workday = WorkforceWorkday::query()->with(['punchEvents', 'corrections'])->find($row->workday_id);
+        if (! $workday) {
+            return true;
+        }
+        $resolved = $this->effective->resolve($workday);
+
+        return ! $resolved['hours_consolidated']
+            || ! empty($resolved['effective_summary']['is_incomplete']);
     }
 
     /**
@@ -510,19 +722,43 @@ final class WorkdayValidationService
         }
     }
 
+    private function assertPeriodOpenForMutation(int $companyId, string $workDate): void
+    {
+        if (app(WorkdayValidationAssembler::class)->isPeriodClosed($companyId, $workDate)) {
+            throw ValidationException::withMessages([
+                'period' => 'El período está cerrado. Reábralo antes de confirmar jornadas.',
+            ]);
+        }
+    }
+
     private function statusAfterPropose(WorkforceWorkdayValidation $row, ?WorkforceWorkday $workday): string
     {
-        if ($row->match_status === ValidationMatchStatus::AMBIGUOUS) {
+        if ($row->match_status === ValidationMatchStatus::AMBIGUOUS && empty($row->confirmed_schedule_shift_ids)) {
             return ValidationStatus::WITH_INCIDENT;
         }
         if (! $workday) {
-            return ValidationStatus::WITH_INCIDENT;
+            // Sin fichajes: no bloquear como incidencia dura si hay propuesta o día no laboral.
+            if (! empty($row->proposal_intervals)) {
+                return ValidationStatus::WITH_DIFFERENCES;
+            }
+            $planned = $row->planned_snapshot['intervals'] ?? [];
+            $absences = $row->planned_snapshot['absences'] ?? [];
+            if ($planned === [] && $absences !== []) {
+                return ValidationStatus::PENDING;
+            }
+
+            return ValidationStatus::PENDING;
         }
         $resolved = $this->effective->resolve($workday);
         if ($resolved['pending_corrections']->isNotEmpty()) {
             return ValidationStatus::CORRECTION_PENDING;
         }
         if (! $resolved['hours_consolidated']) {
+            // Fichaje incompleto: permitir propuesta manual (no cierra como incidencia dura).
+            if (! empty($row->proposal_intervals)) {
+                return ValidationStatus::WITH_DIFFERENCES;
+            }
+
             return ValidationStatus::WITH_INCIDENT;
         }
         if (! empty($row->proposal_intervals) && ! $this->proposalEqualsEffective($row->proposal_intervals, $resolved)) {
@@ -533,6 +769,222 @@ final class WorkdayValidationService
         }
 
         return ValidationStatus::PENDING;
+    }
+
+    /**
+     * Sin fichajes: asociar a los turnos planificados del día (referencia estable),
+     * descartando IDs obsoletos que la UI pueda arrastrar tras un republicado.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    private function resolveManualConfirmShiftIds(array $input): array
+    {
+        $workDate = CarbonImmutable::parse((string) $input['work_date'], WorkforceDateTime::DEFAULT_TZ);
+        $version = $this->matching->resolvePlanVersionForDate(
+            (int) $input['company_id'],
+            (int) $input['store_id'],
+            $workDate
+        );
+
+        if (! $version) {
+            $input['confirmed_schedule_shift_ids'] = [];
+
+            return $input;
+        }
+
+        $snapshot = $this->matching->buildPlannedSnapshot(
+            $version,
+            (int) $input['employee_id'],
+            (int) $input['store_id'],
+            $workDate->setTime(0, 0),
+        );
+        $plannedIds = $this->plannedShiftIdsFromSnapshot($snapshot);
+        $requested = array_values(array_filter(array_map(
+            'intval',
+            is_array($input['confirmed_schedule_shift_ids'] ?? null)
+                ? $input['confirmed_schedule_shift_ids']
+                : []
+        )));
+
+        if ($plannedIds === []) {
+            $input['confirmed_schedule_shift_ids'] = [];
+
+            return $input;
+        }
+
+        $intersect = array_values(array_intersect($requested, $plannedIds));
+        $input['confirmed_schedule_shift_ids'] = $intersect !== [] ? $intersect : $plannedIds;
+
+        return $input;
+    }
+
+    /**
+     * @param  array<string, mixed>  $snapshot
+     * @return list<int>
+     */
+    private function plannedShiftIdsFromSnapshot(array $snapshot): array
+    {
+        return collect($snapshot['intervals'] ?? [])
+            ->pluck('schedule_shift_id')
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Construye candidatos confirmables a partir de los turnos planificados del día.
+     *
+     * @param  list<int>  $plannedShiftIds
+     * @param  list<array<string, mixed>>  $matchCandidates
+     * @param  array<string, mixed>  $snapshot
+     * @return list<array<string, mixed>>
+     */
+    private function candidatesForPlannedShiftIds(array $plannedShiftIds, array $matchCandidates, array $snapshot): array
+    {
+        $byId = [];
+        foreach ($matchCandidates as $candidate) {
+            $id = (int) ($candidate['schedule_shift_id'] ?? 0);
+            if ($id > 0) {
+                $byId[$id] = $candidate;
+            }
+        }
+
+        foreach ($plannedShiftIds as $id) {
+            if (isset($byId[$id])) {
+                continue;
+            }
+            $slots = collect($snapshot['intervals'] ?? [])
+                ->filter(fn ($iv) => (int) ($iv['schedule_shift_id'] ?? 0) === $id)
+                ->map(fn ($iv) => [
+                    'starts_at' => $iv['starts_at'] ?? null,
+                    'ends_at' => $iv['ends_at'] ?? null,
+                ])
+                ->values()
+                ->all();
+
+            $byId[$id] = [
+                'schedule_shift_id' => $id,
+                'slots' => $slots,
+                'overlap_seconds' => 0,
+                'from_planned_day' => true,
+            ];
+        }
+
+        return array_values(array_intersect_key(
+            $byId,
+            array_flip($plannedShiftIds)
+        ));
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $intervals
+     */
+    private function assertValidProposalIntervals(array $intervals): void
+    {
+        if ($intervals === []) {
+            return;
+        }
+
+        $tz = WorkforceDateTime::DEFAULT_TZ;
+        $normalized = [];
+
+        foreach ($intervals as $idx => $interval) {
+            $start = WorkforceDateTime::proposalToUtc($interval['start'] ?? $interval['starts_at'] ?? null, $tz);
+            $end = WorkforceDateTime::proposalToUtc($interval['end'] ?? $interval['ends_at'] ?? null, $tz);
+            if (! $start || ! $end) {
+                throw ValidationException::withMessages([
+                    'proposal_intervals' => 'Hay intervalos incompletos en las horas validadas.',
+                ]);
+            }
+            // Turno nocturno: si la salida queda ≤ entrada, asumir +1 día civil.
+            if ($end->lessThanOrEqualTo($start)) {
+                $end = $end->addDay();
+            }
+            if ($end->lessThanOrEqualTo($start)) {
+                throw ValidationException::withMessages([
+                    'proposal_intervals' => 'Intervalo inválido: la salida debe ser posterior a la entrada (índice '.($idx + 1).').',
+                ]);
+            }
+            $normalized[] = ['start' => $start, 'end' => $end];
+        }
+
+        usort($normalized, fn ($a, $b) => $a['start']->timestamp <=> $b['start']->timestamp);
+        for ($i = 1; $i < count($normalized); $i++) {
+            if ($normalized[$i]['start']->lessThan($normalized[$i - 1]['end'])) {
+                throw ValidationException::withMessages([
+                    'proposal_intervals' => 'Los intervalos validados se solapan.',
+                ]);
+            }
+        }
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $intervals
+     * @param  list<array<string, mixed>>  $breaks
+     */
+    private function durationSecondsFromProposal(array $intervals, array $breaks = []): int
+    {
+        $tz = WorkforceDateTime::DEFAULT_TZ;
+        $total = 0;
+        foreach ($intervals as $interval) {
+            $start = WorkforceDateTime::proposalToUtc($interval['start'] ?? $interval['starts_at'] ?? null, $tz);
+            $end = WorkforceDateTime::proposalToUtc($interval['end'] ?? $interval['ends_at'] ?? null, $tz);
+            if (! $start || ! $end) {
+                continue;
+            }
+            if ($end->lessThanOrEqualTo($start)) {
+                $end = $end->addDay();
+            }
+            $total += max(0, $end->getTimestamp() - $start->getTimestamp());
+        }
+
+        $breakSeconds = 0;
+        foreach ($breaks as $break) {
+            if (isset($break['minutes'])) {
+                $breakSeconds += ((int) $break['minutes']) * 60;
+                continue;
+            }
+            $bStart = WorkforceDateTime::proposalToUtc($break['start'] ?? null, $tz);
+            $bEnd = WorkforceDateTime::proposalToUtc($break['end'] ?? null, $tz);
+            if ($bStart && $bEnd && $bEnd->greaterThan($bStart)) {
+                $breakSeconds += $bEnd->getTimestamp() - $bStart->getTimestamp();
+            }
+        }
+
+        // Los minutos de descanso validados se restan solo informativamente del cómputo de duración
+        // si se aportan como minutes; el cálculo diario aplica la política laboral.
+        return max(0, $total);
+    }
+
+    private function recalculateDailyAfterValidation(WorkforceWorkdayValidation $locked, User $actor): void
+    {
+        $employee = Employee::query()->find($locked->employee_id);
+        if (! $employee) {
+            return;
+        }
+
+        try {
+            app(DailyLaborCalculationService::class)->calculate(
+                $employee,
+                (int) $locked->store_id,
+                CarbonImmutable::parse($locked->work_date)->toDateString(),
+                $actor,
+                true,
+            );
+        } catch (ValidationException $e) {
+            // Período cerrado u otro bloqueo: marcar outdated si existe.
+            app(DailyLaborCalculationService::class)->markOutdated(
+                (int) $locked->company_id,
+                (int) $locked->store_id,
+                (int) $locked->employee_id,
+                CarbonImmutable::parse($locked->work_date)->toDateString(),
+                $actor,
+                'Validación conciliada: no se pudo recalcular el diario ('.$e->getMessage().').',
+            );
+        }
     }
 
     /**

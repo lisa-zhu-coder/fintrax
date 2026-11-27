@@ -156,6 +156,125 @@
     return state.breaks.length ? state.breaks : state.data.proposal?.breaks || [];
   }
 
+  function fillFromPlanned(tr) {
+    if (!canPropose) return;
+    const state = rowState(tr);
+    const planned = state.data.planned?.intervals || [];
+    if (!planned.length) {
+      alert('No hay horas planificadas para esta jornada.');
+      return;
+    }
+    state.intervals = planned.map((p) => ({
+      start: p.starts_at || p.start || null,
+      end: p.ends_at || p.end || null,
+      source: 'planned',
+      source_start: 'planned',
+      source_end: 'planned',
+      crosses_midnight: !!p.crosses_midnight,
+    }));
+    const plannedBreakMins = Number(
+      String(state.data.planned?.breaks_label || '').match(/(\d+)\s*min/i)?.[1] || 0
+    );
+    if (plannedBreakMins > 0) {
+      const breakInput = tr.querySelector('.proposal-break-mins');
+      if (breakInput) breakInput.value = String(plannedBreakMins);
+      state.breaks = [{ minutes: plannedBreakMins, source: 'planned' }];
+    }
+    markDirty(tr);
+    renderProposal(tr);
+  }
+
+  /**
+   * Sin fichajes: preferir turnos planificados del día (estables) frente a IDs
+   * guardados que pueden quedar obsoletos tras republicar el plan.
+   */
+  function resolveConfirmedShiftIdsForManual(state) {
+    const saved = (state.data.confirmed_schedule_shift_ids || [])
+      .map(Number)
+      .filter((id) => Number.isFinite(id) && id > 0);
+    const planned = [
+      ...new Set(
+        (state.data.planned?.intervals || [])
+          .map((i) => Number(i.schedule_shift_id))
+          .filter((id) => Number.isFinite(id) && id > 0)
+      ),
+    ];
+    const candidates = [
+      ...new Set(
+        (state.data.match_candidates || [])
+          .map((c) => Number(c.schedule_shift_id))
+          .filter((id) => Number.isFinite(id) && id > 0)
+      ),
+    ];
+    if (!state.data.workday_id) {
+      const allowed = planned.length ? planned : candidates;
+      if (!allowed.length) return [];
+      const intersect = saved.filter((id) => allowed.includes(id));
+      return intersect.length ? intersect : allowed;
+    }
+    return saved;
+  }
+
+  async function confirmManualWithoutPunches(tr, state) {
+    const intervals = state.intervals.filter((i) => i.start && i.end);
+    const plannedEmpty = !(state.data.planned?.intervals || []).length;
+    const absences = state.data.planned?.absences || [];
+    const acknowledgeNonWorking = intervals.length === 0 && plannedEmpty;
+
+    if (intervals.length === 0 && !acknowledgeNonWorking && absences.length === 0) {
+      alert('Complete las horas validadas o use «Usar horas planificadas» antes de confirmar.');
+      return;
+    }
+    if (intervals.length === 0 && absences.length > 0) {
+      // OK: confirmar día de ausencia/descanso sin inventar horas.
+    }
+
+    const reason = prompt(
+      acknowledgeNonWorking || (intervals.length === 0 && absences.length > 0)
+        ? 'Motivo de confirmación del día no laboral:'
+        : 'Motivo obligatorio (p. ej. Olvido de fichaje):'
+    );
+    if (!reason || reason.trim().length < 5) {
+      alert('El motivo es obligatorio (mínimo 5 caracteres).');
+      return;
+    }
+
+    const body = {
+      store_id: storeId,
+      employee_id: state.data.employee_id,
+      work_date: state.data.work_date,
+      workday_id: state.data.workday_id || null,
+      proposal_intervals: intervals,
+      proposal_breaks: currentProposalBreaks(tr),
+      confirmed_schedule_shift_ids: resolveConfirmedShiftIdsForManual(state),
+      reason: reason.trim(),
+      notes: tr.querySelector('.row-notes')?.value || null,
+      lock_version: state.data.lock_version,
+      acknowledge_non_working: acknowledgeNonWorking || (intervals.length === 0 && absences.length > 0),
+    };
+
+    const url = app.dataset.confirmManualUrl;
+    if (!url) {
+      alert('Ruta de confirmación manual no disponible.');
+      return;
+    }
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      alert(Object.values(data.errors || { error: [data.message || 'No se pudo confirmar'] }).flat().join('\n'));
+      return;
+    }
+    if (state.data.work_date) {
+      app.dataset.activeDay = state.data.work_date;
+    }
+    reloadKeepingDay();
+  }
+
   // Day navigation — persistir ?day= en la URL para sobrevivir a reload tras Guardar.
   const dayNav = document.getElementById('day-nav');
   const filterDay = document.getElementById('filter-day');
@@ -174,7 +293,18 @@
     return url;
   }
 
+  // Tras guardar/confirmar la navegación es intencional: no mostrar el aviso del navegador.
+  let allowUnloadAfterSave = false;
+
+  function clearDirtyRows() {
+    document.querySelectorAll('.validation-row[data-dirty="1"]').forEach((row) => {
+      row.dataset.dirty = '0';
+    });
+  }
+
   function reloadKeepingDay() {
+    clearDirtyRows();
+    allowUnloadAfterSave = true;
     const day = currentDay();
     window.location.assign(urlWithDay(day).toString());
   }
@@ -348,6 +478,12 @@
       });
     });
 
+    tr.querySelectorAll('.btn-fill-planned').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        fillFromPlanned(tr);
+      });
+    });
+
     tr.querySelectorAll('.btn-reconcile').forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (btn.disabled || tr.dataset.blocksConfirm === '1') {
@@ -355,7 +491,21 @@
           return;
         }
         const state = rowState(tr);
+        const needsManual =
+          btn.dataset.manual === '1' ||
+          !state.data.workday_id ||
+          !!state.data.can_manual_confirm;
+
+        if (needsManual) {
+          await confirmManualWithoutPunches(tr, state);
+          return;
+        }
+
         const id = btn.dataset.id;
+        if (!id) {
+          alert('Guarda la propuesta antes de confirmar.');
+          return;
+        }
         const lock = btn.dataset.lock;
         const res = await fetch('/workforce/validations/' + id + '/reconcile', {
           method: 'POST',
@@ -398,54 +548,277 @@
     });
   });
 
+  function selectedBulkChecks() {
+    return [...document.querySelectorAll('.row-check:checked:not(:disabled)')];
+  }
+
+  function updateBulkSelectionUi() {
+    const n = selectedBulkChecks().length;
+    const btn = document.getElementById('btn-bulk-reconcile');
+    const counter = document.querySelector('[data-bulk-selected-count]');
+    if (btn) {
+      btn.disabled = n === 0 || !canReconcile;
+      btn.textContent = n > 0 ? 'Confirmar seleccionadas (' + n + ')' : 'Confirmar seleccionadas';
+    }
+    if (counter) {
+      counter.classList.toggle('hidden', n === 0);
+      counter.textContent = n + (n === 1 ? ' seleccionada' : ' seleccionadas');
+    }
+  }
+
   document.querySelectorAll('.day-select-all').forEach((box) => {
     box.addEventListener('change', () => {
-      const section = box.closest('section');
+      const section = box.closest('section') || box.closest('table') || document;
       section.querySelectorAll('.row-check:not(:disabled)').forEach((c) => {
         c.checked = box.checked;
       });
+      updateBulkSelectionUi();
     });
   });
 
+  document.querySelectorAll('.row-check').forEach((c) => {
+    c.addEventListener('change', updateBulkSelectionUi);
+  });
+  updateBulkSelectionUi();
+
+  const bulkModal = document.getElementById('wv-bulk-modal');
+  const bulkForm = document.getElementById('wv-bulk-form');
+  let bulkReviewState = null;
+
+  function bulkEscape(text) {
+    return String(text || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderBulkRow(item, opts) {
+    const badge = opts.badge
+      ? '<span class="wv-bulk-badge">' + bulkEscape(opts.badge) + '</span>'
+      : '';
+    const check = opts.checkbox
+      ? '<input type="checkbox" class="mt-0.5" data-bulk-include value="' +
+        bulkEscape(item.key || item.employee_id + '|' + item.work_date) +
+        '" ' +
+        (item.include !== false ? 'checked' : '') +
+        '>'
+      : '';
+    const reason = opts.showReason && item.reason
+      ? '<div class="text-[11px] text-slate-500 mt-0.5">' + bulkEscape(item.reason) + '</div>'
+      : '';
+    const hours = item.label || item.planned_label || '—';
+    return (
+      '<li class="wv-bulk-row" data-bulk-item-key="' +
+      bulkEscape(item.key || '') +
+      '">' +
+      check +
+      '<div class="wv-bulk-meta">' +
+      '<div class="wv-bulk-name">' +
+      bulkEscape(item.employee_name) +
+      ' · ' +
+      bulkEscape(item.work_date_label || item.work_date) +
+      ' ' +
+      badge +
+      '</div>' +
+      '<div class="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">' +
+      bulkEscape(hours) +
+      '</div>' +
+      reason +
+      '</div></li>'
+    );
+  }
+
+  function fillBulkModal(review) {
+    bulkReviewState = review;
+    const counts = review.counts || {};
+    const ready = review.ready || [];
+    const manual = review.needs_manual || [];
+    const blocked = review.blocked || [];
+    const other = [...(review.done || []), ...(review.closed || []), ...(review.skip || [])];
+
+    bulkModal.querySelector('[data-count-ready]').textContent = String(ready.length);
+    bulkModal.querySelector('[data-count-manual]').textContent = String(manual.length);
+    bulkModal.querySelector('[data-count-blocked]').textContent = String(blocked.length);
+    bulkModal.querySelector('[data-count-other]').textContent = String(other.length);
+    bulkModal.querySelector('[data-bulk-summary]').textContent =
+      (counts.total || ready.length + manual.length + blocked.length + other.length) +
+      ' jornadas en la selección';
+
+    const readySec = bulkModal.querySelector('[data-bulk-section="ready"]');
+    const manSec = bulkModal.querySelector('[data-bulk-section="needs_manual"]');
+    const blockSec = bulkModal.querySelector('[data-bulk-section="blocked"]');
+    const otherSec = bulkModal.querySelector('[data-bulk-section="other"]');
+
+    readySec.classList.toggle('hidden', ready.length === 0);
+    manSec.classList.toggle('hidden', manual.length === 0);
+    blockSec.classList.toggle('hidden', blocked.length === 0);
+    otherSec.classList.toggle('hidden', other.length === 0);
+
+    bulkModal.querySelector('[data-bulk-list-ready]').innerHTML = ready
+      .map((i) => renderBulkRow(i, {}))
+      .join('');
+    bulkModal.querySelector('[data-bulk-list-manual]').innerHTML = manual
+      .map((i) => renderBulkRow({ ...i, include: true }, { checkbox: true, badge: 'Sin fichajes' }))
+      .join('');
+    bulkModal.querySelector('[data-bulk-list-blocked]').innerHTML = blocked
+      .map((i) => renderBulkRow(i, { showReason: true }))
+      .join('');
+    bulkModal.querySelector('[data-bulk-list-other]').innerHTML = other
+      .map((i) => renderBulkRow(i, { showReason: true }))
+      .join('');
+
+    const err = bulkModal.querySelector('[data-bulk-error]');
+    err.classList.add('hidden');
+    err.textContent = '';
+    const reason = bulkModal.querySelector('[data-bulk-reason]');
+    if (reason) reason.value = '';
+    const onlyValid = bulkModal.querySelector('[data-bulk-only-valid]');
+    if (onlyValid) onlyValid.checked = false;
+
+    const submit = bulkModal.querySelector('[data-bulk-submit]');
+    const canSubmit = ready.length > 0 || manual.length > 0;
+    if (submit) {
+      submit.disabled = !canSubmit;
+      submit.textContent =
+        'Confirmar' +
+        (ready.length + manual.length > 0 ? ' (' + (ready.length + manual.length) + ')' : '');
+    }
+  }
+
   document.getElementById('btn-bulk-reconcile')?.addEventListener('click', async () => {
     if (!canReconcile) return;
-    const ids = [...document.querySelectorAll('.row-check:checked')]
-      .map((c) => Number(c.value))
-      .filter(Boolean);
-    if (!ids.length) {
+    const checks = selectedBulkChecks();
+    if (!checks.length) {
       alert('Selecciona jornadas elegibles (checkbox activo).');
       return;
     }
-    const previewRes = await fetch(app.dataset.bulkPreviewUrl, {
+    if (!app.dataset.bulkReviewUrl || !bulkModal) {
+      alert('Modal de confirmación no disponible.');
+      return;
+    }
+
+    const items = checks.map((c) => ({
+      employee_id: Number(c.dataset.employeeId),
+      work_date: c.dataset.workDate,
+    }));
+
+    const previewRes = await fetch(app.dataset.bulkReviewUrl, {
       method: 'POST',
       headers: headers(),
-      body: JSON.stringify({ validation_ids: ids }),
+      body: JSON.stringify({ store_id: storeId, items }),
     });
-    const preview = await previewRes.json();
-    const msg =
-      'Elegibles: ' +
-      (preview.eligible || []).length +
-      '\nExcluidas:\n' +
-      (preview.excluded || []).map((e) => '#' + e.id + ' — ' + e.reason).join('\n');
-    if (!confirm(msg + '\n\n¿Conciliar las elegibles?')) return;
-    if (!(preview.eligible || []).length) return;
-    const res = await fetch(app.dataset.bulkReconcileUrl, {
+    const preview = await previewRes.json().catch(() => ({}));
+    if (!previewRes.ok) {
+      alert(preview.message || 'No se pudo revisar la selección.');
+      return;
+    }
+    fillBulkModal(preview);
+    if (typeof bulkModal.showModal === 'function') {
+      bulkModal.showModal();
+    }
+  });
+
+  bulkModal?.querySelectorAll('[data-bulk-cancel]').forEach((btn) => {
+    btn.addEventListener('click', () => bulkModal.close());
+  });
+
+  bulkForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!bulkReviewState || !canReconcile) return;
+    const submitBtn = bulkForm.querySelector('[data-bulk-submit]');
+    if (submitBtn?.disabled) return;
+
+    const onlyValid = !!bulkForm.querySelector('[data-bulk-only-valid]')?.checked;
+    const reason = String(bulkForm.querySelector('[data-bulk-reason]')?.value || '').trim();
+    const includedKeys = new Set(
+      [...bulkForm.querySelectorAll('[data-bulk-include]:checked')].map((c) => c.value)
+    );
+
+    const itemsReady = (bulkReviewState.ready || []).map((i) => ({
+      employee_id: i.employee_id,
+      work_date: i.work_date,
+      lock_version: i.lock_version,
+      validation_id: i.validation_id,
+    }));
+
+    const itemsManual = (bulkReviewState.needs_manual || []).map((i) => {
+      const key = i.key || i.employee_id + '|' + i.work_date;
+      return {
+        employee_id: i.employee_id,
+        work_date: i.work_date,
+        include: includedKeys.has(key),
+        proposal_intervals: i.suggested_intervals || [],
+        confirmed_schedule_shift_ids: i.confirmed_schedule_shift_ids || [],
+        lock_version: i.lock_version,
+      };
+    });
+
+    const includedManual = itemsManual.filter((i) => i.include);
+    const errEl = bulkForm.querySelector('[data-bulk-error]');
+    if (includedManual.length && reason.length < 5) {
+      errEl.textContent = 'Indique un motivo (mín. 5 caracteres) para las jornadas sin fichajes incluidas.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    if (!onlyValid && (bulkReviewState.blocked || []).length > 0 && itemsReady.length + includedManual.length === 0) {
+      errEl.textContent = 'No hay jornadas válidas. Active «Confirmar solo las válidas» o desmarque las bloqueadas.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    if (itemsReady.length + includedManual.length === 0) {
+      errEl.textContent = 'No hay jornadas para confirmar.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    submitBtn.disabled = true;
+    const res = await fetch(app.dataset.bulkConfirmUrl, {
       method: 'POST',
       headers: headers(),
-      body: JSON.stringify({ validation_ids: preview.eligible }),
+      body: JSON.stringify({
+        store_id: storeId,
+        items_ready: itemsReady,
+        items_manual: itemsManual,
+        manual_reason: reason || null,
+        confirm_only_valid: onlyValid,
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      alert('Error en conciliación masiva');
+      errEl.textContent =
+        data.message ||
+        Object.values(data.errors || {})
+          .flat()
+          .join(' ') ||
+        'Error al confirmar.';
+      errEl.classList.remove('hidden');
+      submitBtn.disabled = false;
       return;
     }
-    alert(
-      'Conciliadas: ' + (data.reconciled || []).length + '\nExcluidas: ' + (data.excluded || []).length
-    );
+
+    bulkModal.close();
+    const confirmed = (data.confirmed || []).length;
+    const excluded = (data.excluded || []).length;
+    if (excluded > 0) {
+      alert(
+        'Confirmadas: ' +
+          confirmed +
+          '\nExcluidas:\n' +
+          (data.excluded || [])
+            .map((e) => e.employee_name + ' · ' + e.work_date + ' — ' + e.reason)
+            .join('\n')
+      );
+    }
     reloadKeepingDay();
   });
 
   window.addEventListener('beforeunload', (e) => {
+    if (allowUnloadAfterSave) {
+      return;
+    }
     if (document.querySelector('.validation-row[data-dirty="1"]')) {
       e.preventDefault();
       e.returnValue = '';

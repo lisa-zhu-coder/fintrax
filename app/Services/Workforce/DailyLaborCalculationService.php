@@ -90,9 +90,15 @@ final class DailyLaborCalculationService
                 return $existing;
             }
 
-            $nextVersion = $existing
-                ? ((int) $existing->calculation_version + 1)
-                : 1;
+            // Si el current se marcó outdated (is_current=false) sin crear fila nueva,
+            // no reiniciar en v1: hay que continuar desde el máximo existente.
+            $maxVersion = (int) WorkforceDailyLaborResult::query()
+                ->where('company_id', $companyId)
+                ->where('store_id', $storeId)
+                ->where('employee_id', $employee->id)
+                ->whereDate('work_date', $date->toDateString())
+                ->max('calculation_version');
+            $nextVersion = $maxVersion + 1;
 
             if ($existing) {
                 $existing->is_current = false;
@@ -123,6 +129,14 @@ final class DailyLaborCalculationService
                 'before' => $existing?->only(['id', 'status', 'calculation_version', 'computable_seconds']),
                 'after' => $row->only(['id', 'status', 'calculation_version', 'computable_seconds', 'review_reasons']),
             ]);
+
+            // 4.4.3: invalidar balance mensual afectado (sin tocar períodos cerrados).
+            app(MonthlyLaborBalanceService::class)->markOutdatedForEmployeePeriod(
+                $companyId,
+                (int) $employee->id,
+                $date,
+                $actor,
+            );
 
             return $row->fresh();
         });
@@ -175,6 +189,13 @@ final class DailyLaborCalculationService
                 'before' => $before,
                 'after' => $existing->only(['id', 'status', 'calculation_version', 'review_reasons']),
             ]);
+
+            app(MonthlyLaborBalanceService::class)->markOutdatedForEmployeePeriod(
+                $companyId,
+                $employeeId,
+                $date,
+                $actor,
+            );
 
             return $existing;
         });
@@ -257,8 +278,28 @@ final class DailyLaborCalculationService
         $intervalsSnapshot = [];
         $breaksSnapshot = [];
         $effectiveMeta = null;
+        $manualWithoutPunches = $validationReconciled && $this->validationUsesManualHours($validation);
 
-        if ($workday) {
+        if ($manualWithoutPunches) {
+            // Horas validadas por el responsable; no se inventan fichajes.
+            [$workIntervalSeconds, $breakRegistered, $intervalsSnapshot, $breaksSnapshot] = $this->secondsFromValidatedProposal($validation);
+            $elapsed = $workIntervalSeconds + $breakRegistered;
+            $hoursConsolidated = true;
+            $effectiveMeta = [
+                'hours_consolidated' => true,
+                'source' => 'validated_manual',
+                'manual_confirmation_without_punches' => true,
+            ];
+            $reviewReasons = array_values(array_filter(
+                $reviewReasons,
+                fn ($r) => ! str_contains((string) $r, 'aún no está reconciliada')
+                    && ! str_contains((string) $r, 'Sin validación')
+            ));
+            $reviewReasons[] = 'Confirmación manual sin fichajes; cómputo desde horas validadas.';
+            if ($workday) {
+                $reviewReasons[] = 'Existen fichajes originales incompletos; no se usan para el cómputo (se conservan sin alterar).';
+            }
+        } elseif ($workday) {
             $resolved = $this->effective->resolve($workday);
             $effectiveMeta = [
                 'hours_consolidated' => (bool) $resolved['hours_consolidated'],
@@ -304,7 +345,14 @@ final class DailyLaborCalculationService
                 ];
             }, $summary['breaks'] ?? []);
         } else {
-            $reviewReasons[] = 'Sin jornada de fichaje para esta fecha.';
+            $absencesOnly = ($plannedSnapshot['absences'] ?? []) !== []
+                && ($plannedSnapshot['intervals'] ?? []) === [];
+            if ($validationReconciled && $absencesOnly) {
+                $hoursConsolidated = true;
+                $reviewReasons[] = 'Día no laboral confirmado (ausencia/descanso); cómputo de trabajo = 0.';
+            } else {
+                $reviewReasons[] = 'Sin jornada de fichaje para esta fecha.';
+            }
         }
 
         // D1 — descansos
@@ -374,7 +422,7 @@ final class DailyLaborCalculationService
             $reviewReasons,
             $hoursConsolidated,
             $validationReconciled,
-            $workday !== null,
+            $workday !== null || $manualWithoutPunches,
             $hasAbsenceOverlap,
         );
 
@@ -462,7 +510,12 @@ final class DailyLaborCalculationService
         }
 
         if (! $hasWorkday) {
-            // Solo plan/ausencia/contrato: provisional informativo.
+            // Solo plan/ausencia/contrato: provisional informativo,
+            // salvo confirmación manual reconciliada con horas validadas.
+            if ($validationReconciled && $hoursConsolidated) {
+                return DailyLaborResultStatus::READY;
+            }
+
             return DailyLaborResultStatus::PROVISIONAL;
         }
 
@@ -472,6 +525,78 @@ final class DailyLaborCalculationService
 
         // Motivos informativos (política por defecto, descanso no descontado, diferimiento contractual) → ready.
         return DailyLaborResultStatus::READY;
+    }
+
+    private function validationUsesManualHours(?WorkforceWorkdayValidation $validation): bool
+    {
+        if (! $validation) {
+            return false;
+        }
+        $flags = $validation->incident_flags ?? [];
+
+        return in_array('manual_confirmation_without_punches', $flags, true)
+            || in_array('confirmed_non_working_day', $flags, true);
+    }
+
+    /**
+     * @return array{0: int, 1: int, 2: list<array<string, mixed>>, 3: list<array<string, mixed>>}
+     */
+    private function secondsFromValidatedProposal(WorkforceWorkdayValidation $validation): array
+    {
+        $tz = WorkforceDateTime::DEFAULT_TZ;
+        $workSeconds = 0;
+        $intervalsSnapshot = [];
+        foreach ($validation->proposal_intervals ?? [] as $interval) {
+            $start = WorkforceDateTime::proposalToUtc($interval['start'] ?? $interval['starts_at'] ?? null, $tz);
+            $end = WorkforceDateTime::proposalToUtc($interval['end'] ?? $interval['ends_at'] ?? null, $tz);
+            if (! $start || ! $end) {
+                continue;
+            }
+            if ($end->lessThanOrEqualTo($start)) {
+                $end = $end->addDay();
+            }
+            $workSeconds += max(0, $end->getTimestamp() - $start->getTimestamp());
+            $intervalsSnapshot[] = [
+                'start' => $start->toIso8601String(),
+                'end' => $end->toIso8601String(),
+                'incomplete' => false,
+                'source' => 'validated_manual',
+            ];
+        }
+
+        $breakSeconds = 0;
+        $breaksSnapshot = [];
+        foreach ($validation->proposal_breaks ?? [] as $break) {
+            if (isset($break['minutes'])) {
+                $mins = (int) $break['minutes'];
+                $breakSeconds += $mins * 60;
+                $breaksSnapshot[] = [
+                    'start' => null,
+                    'end' => null,
+                    'minutes' => $mins,
+                    'classification' => 'unclassified',
+                    'source' => 'validated_manual',
+                ];
+                continue;
+            }
+            $bStart = WorkforceDateTime::proposalToUtc($break['start'] ?? null, $tz);
+            $bEnd = WorkforceDateTime::proposalToUtc($break['end'] ?? null, $tz);
+            if ($bStart && $bEnd && $bEnd->greaterThan($bStart)) {
+                $breakSeconds += $bEnd->getTimestamp() - $bStart->getTimestamp();
+                $breaksSnapshot[] = [
+                    'start' => $bStart->toIso8601String(),
+                    'end' => $bEnd->toIso8601String(),
+                    'classification' => 'unclassified',
+                    'source' => 'validated_manual',
+                ];
+            }
+        }
+
+        if ($workSeconds === 0 && (int) ($validation->duration_seconds ?? 0) > 0) {
+            $workSeconds = (int) $validation->duration_seconds;
+        }
+
+        return [$workSeconds, $breakSeconds, $intervalsSnapshot, $breaksSnapshot];
     }
 
     /**

@@ -365,6 +365,39 @@ class DailyLaborCalculationTest extends TestCase
         $this->assertSame(DailyLaborResultStatus::OUTDATED, $result->status);
     }
 
+    public function test_recalculate_after_mark_outdated_does_not_reuse_version_one(): void
+    {
+        $date = '2026-11-18';
+        $this->workdayWithEvents($date, [
+            [PunchType::CLOCK_IN, '09:00'],
+            [PunchType::CLOCK_OUT, '17:00'],
+        ]);
+
+        $first = $this->calculator->calculate($this->employee, (int) $this->store->id, $date, $this->admin);
+        $this->assertSame(1, $first->calculation_version);
+
+        $this->calculator->markOutdated(
+            (int) $this->company->id,
+            (int) $this->store->id,
+            (int) $this->employee->id,
+            $date,
+            $this->admin,
+            'Fuente cambiada',
+        );
+
+        $this->assertNull($this->calculator->currentFor(
+            (int) $this->company->id,
+            (int) $this->store->id,
+            (int) $this->employee->id,
+            $date,
+        ));
+
+        $second = $this->calculator->calculate($this->employee, (int) $this->store->id, $date, $this->admin);
+        $this->assertSame(2, $second->calculation_version);
+        $this->assertTrue($second->is_current);
+        $this->assertNotSame($first->id, $second->id);
+    }
+
     public function test_company_isolation_and_permissions(): void
     {
         $date = '2026-11-17';

@@ -143,6 +143,23 @@ class TimeControlHistoryController extends Controller
                 $plannedSnap = $v->planned_snapshot['intervals'] ?? [];
                 $planned = $this->intervalLabel(is_array($plannedSnap) ? $plannedSnap : []);
                 $validated = $this->intervalLabel($v->proposal_intervals ?? []);
+                $flags = $v->incident_flags ?? [];
+                $manual = in_array('manual_confirmation_without_punches', $flags, true);
+                $nonWorking = in_array('confirmed_non_working_day', $flags, true);
+                $statusLabel = ValidationStatus::label((string) $v->status);
+                if ($manual) {
+                    $statusLabel = 'Confirmación manual sin fichajes';
+                } elseif ($nonWorking) {
+                    $statusLabel = 'Día no laboral confirmado';
+                }
+
+                $reason = null;
+                if (is_string($v->notes) && preg_match('/Motivo:\s*(.+)$/mu', $v->notes, $m)) {
+                    $reason = trim($m[1]);
+                } elseif ($v->notes) {
+                    $reason = $v->notes;
+                }
+
                 $entries[] = [
                     'kind' => 'validation',
                     'id' => (int) $v->id,
@@ -150,14 +167,14 @@ class TimeControlHistoryController extends Controller
                     'employee_id' => (int) $v->employee_id,
                     'work_date' => $v->work_date?->toDateString(),
                     'planned_label' => $planned,
-                    'punched_label' => '—',
+                    'punched_label' => $manual || $nonWorking ? 'Sin registros' : '—',
                     'validated_label' => $validated,
                     'breaks_label' => $this->breaksLabel($v->proposal_breaks ?? []),
                     'actor' => $v->reconciler?->name,
                     'acted_at' => optional($v->reconciled_at ?? $v->updated_at)?->timezone('Europe/Madrid')->format('d/m/Y H:i'),
                     'status' => (string) $v->status,
-                    'status_label' => ValidationStatus::label((string) $v->status),
-                    'reason' => $v->notes ?: ($v->incident_flags[0] ?? null),
+                    'status_label' => $statusLabel,
+                    'reason' => $reason,
                     'url' => route('workforce.validations.index', [
                         'store_id' => $storeId,
                         'week' => CarbonImmutable::parse($v->work_date)->startOfWeek(CarbonImmutable::MONDAY)->toDateString(),

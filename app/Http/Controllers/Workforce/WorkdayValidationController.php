@@ -9,6 +9,7 @@ use App\Models\Store;
 use App\Models\WorkforceDailyLaborResult;
 use App\Models\WorkforceWorkdayValidation;
 use App\Models\WorkforcePunchCorrection;
+use App\Services\Workforce\BulkWorkdayConfirmService;
 use App\Services\Workforce\SchedulePlanService;
 use App\Services\Workforce\TimeControlReviewInboxService;
 use App\Services\Workforce\WorkdayValidationAssembler;
@@ -21,6 +22,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class WorkdayValidationController extends Controller
@@ -30,12 +32,15 @@ class WorkdayValidationController extends Controller
     public function __construct(
         private readonly WorkdayValidationAssembler $assembler,
         private readonly WorkdayValidationService $validations,
+        private readonly BulkWorkdayConfirmService $bulkConfirm,
         private readonly SchedulePlanService $plans,
         private readonly TimeControlReviewInboxService $inbox,
     ) {
         $this->middleware('permission:hr.workforce_validations.view')->only(['index']);
         $this->middleware('permission:hr.workforce_validations.propose')->only(['propose', 'confirm']);
-        $this->middleware('permission:hr.workforce_validations.reconcile')->only(['reconcile', 'reconcileBulk', 'bulkPreview']);
+        $this->middleware('permission:hr.workforce_validations.reconcile')->only([
+            'reconcile', 'reconcileBulk', 'bulkPreview', 'bulkReview', 'bulkConfirm', 'confirmManual',
+        ]);
         $this->middleware('permission:hr.workforce_validations.reopen')->only(['reopen']);
     }
 
@@ -279,6 +284,39 @@ class WorkdayValidationController extends Controller
         return response()->json(['ok' => true, 'validation' => $row]);
     }
 
+    /**
+     * Confirma jornada con horas validadas sin crear fichajes ficticios.
+     */
+    public function confirmManual(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'store_id' => ['required', 'integer'],
+            'employee_id' => ['required', 'integer'],
+            'work_date' => ['required', 'date'],
+            'workday_id' => ['nullable', 'integer'],
+            'proposal_intervals' => ['nullable', 'array'],
+            'proposal_breaks' => ['nullable', 'array'],
+            'confirmed_schedule_shift_ids' => ['nullable', 'array'],
+            'confirmed_schedule_shift_ids.*' => ['integer'],
+            'reason' => ['required', 'string', 'min:5', 'max:1000'],
+            'notes' => ['nullable', 'string'],
+            'lock_version' => ['nullable', 'integer'],
+            'acknowledge_non_working' => ['nullable', 'boolean'],
+        ]);
+
+        $store = Store::query()->findOrFail((int) $data['store_id']);
+        $this->assertStoreAccess((int) $store->id);
+
+        $employee = Employee::query()->findOrFail((int) $data['employee_id']);
+        abort_unless((int) $employee->company_id === (int) $store->company_id, 403);
+
+        $row = $this->validations->confirmManualWithoutPunches($request->user(), array_merge($data, [
+            'company_id' => (int) $store->company_id,
+        ]));
+
+        return response()->json(['ok' => true, 'validation' => $row]);
+    }
+
     public function bulkPreview(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -304,6 +342,72 @@ class WorkdayValidationController extends Controller
         }
 
         return response()->json(compact('eligible', 'excluded'));
+    }
+
+    /**
+     * Revisión categorizada para el modal de confirmación masiva.
+     */
+    public function bulkReview(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'store_id' => ['required', 'integer'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.employee_id' => ['required', 'integer'],
+            'items.*.work_date' => ['required', 'date'],
+        ]);
+
+        $store = Store::query()->findOrFail((int) $data['store_id']);
+        $this->assertStoreAccess((int) $store->id);
+
+        $items = collect($data['items'])->map(fn ($i) => [
+            'store_id' => (int) $store->id,
+            'employee_id' => (int) $i['employee_id'],
+            'work_date' => (string) $i['work_date'],
+        ])->all();
+
+        $review = $this->bulkConfirm->review((int) $store->company_id, $items);
+
+        return response()->json(['ok' => true] + $review);
+    }
+
+    /**
+     * Confirmación masiva: reconcile + confirmManual en una transacción.
+     */
+    public function bulkConfirm(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'store_id' => ['required', 'integer'],
+            'items_ready' => ['nullable', 'array'],
+            'items_ready.*.employee_id' => ['required_with:items_ready', 'integer'],
+            'items_ready.*.work_date' => ['required_with:items_ready', 'date'],
+            'items_ready.*.lock_version' => ['nullable', 'integer'],
+            'items_ready.*.validation_id' => ['nullable', 'integer'],
+            'items_manual' => ['nullable', 'array'],
+            'items_manual.*.employee_id' => ['required_with:items_manual', 'integer'],
+            'items_manual.*.work_date' => ['required_with:items_manual', 'date'],
+            'items_manual.*.include' => ['nullable', 'boolean'],
+            'items_manual.*.proposal_intervals' => ['nullable', 'array'],
+            'items_manual.*.proposal_breaks' => ['nullable', 'array'],
+            'items_manual.*.confirmed_schedule_shift_ids' => ['nullable', 'array'],
+            'items_manual.*.lock_version' => ['nullable', 'integer'],
+            'manual_reason' => ['nullable', 'string', 'max:1000'],
+            'confirm_only_valid' => ['nullable', 'boolean'],
+        ]);
+
+        $store = Store::query()->findOrFail((int) $data['store_id']);
+        $this->assertStoreAccess((int) $store->id);
+
+        try {
+            $result = $this->bulkConfirm->confirm($request->user(), (int) $store->company_id, $data);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'ok' => false,
+                'errors' => $e->errors(),
+                'message' => collect($e->errors())->flatten()->first(),
+            ], 422);
+        }
+
+        return response()->json($result);
     }
 
     public function reconcileBulk(Request $request): JsonResponse

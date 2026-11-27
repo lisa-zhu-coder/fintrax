@@ -7,17 +7,22 @@ use App\Models\Employee;
 use App\Models\Role;
 use App\Models\Store;
 use App\Models\User;
+use App\Models\WorkforceAbsenceType;
 use App\Models\WorkforcePunchEvent;
+use App\Models\WorkforceScheduleAbsence;
 use App\Models\WorkforceSchedulePlan;
 use App\Models\WorkforceSchedulePlanVersion;
 use App\Models\WorkforceScheduleShift;
 use App\Models\WorkforceScheduleShiftSlot;
+use App\Models\WorkforceDailyLaborResult;
 use App\Models\WorkforceWorkday;
 use App\Models\WorkforceWorkdayValidation;
 use App\Services\Workforce\PunchCorrectionService;
 use App\Services\Workforce\SchedulePublishService;
+use App\Services\Workforce\WorkdayValidationAssembler;
 use App\Services\Workforce\WorkdayValidationService;
 use App\Workforce\CorrectionAction;
+use App\Workforce\DailyLaborResultStatus;
 use App\Workforce\PunchSyncStatus;
 use App\Workforce\PunchType;
 use App\Workforce\ValidationMatchStatus;
@@ -381,7 +386,9 @@ class WorkdayValidationTest extends TestCase
             ->assertDontSee('class="row-notes wv-notes"', false)
             ->getContent();
 
-        $this->assertStringContainsString('data-blocks-confirm="1"', $html);
+        // Sin fichajes ya no bloquea: se puede confirmar manualmente con motivo.
+        $this->assertStringContainsString('data-blocks-confirm="0"', $html);
+        $this->assertStringContainsString('data-manual="1"', $html);
         $this->assertStringContainsString('aria-label="Añadir nota"', $html);
         $this->assertMatchesRegularExpression('/data-incidents=\'\\[.*Sin fichajes/u', $html);
         $this->assertStringNotContainsString('data-incidents="[&amp;quot;', $html);
@@ -593,16 +600,16 @@ class WorkdayValidationTest extends TestCase
         $this->seedPublishedShift('2026-11-03 10:00:00', '2026-11-03 16:00:00');
         $manager = User::where('username', 'manager')->first();
 
-        // Crear validación persistida con incidencia para que exista botón Confirmar deshabilitado.
+        // Corrección pendiente: sí bloquea (no es el flujo de confirmación manual sin fichajes).
         WorkforceWorkdayValidation::create([
             'company_id' => $this->company->id,
             'store_id' => $this->store->id,
             'employee_id' => $this->employee->id,
             'work_date' => '2026-11-03',
-            'status' => ValidationStatus::WITH_INCIDENT,
-            'match_status' => ValidationMatchStatus::UNMATCHED,
+            'status' => ValidationStatus::CORRECTION_PENDING,
+            'match_status' => ValidationMatchStatus::MATCHED,
             'lock_version' => 1,
-            'incident_flags' => ['no_punches'],
+            'incident_flags' => ['correction_pending'],
         ]);
 
         $html = $this->actingAs($manager)->withSession(['company_id' => $this->company->id])
@@ -619,6 +626,391 @@ class WorkdayValidationTest extends TestCase
             $html
         );
         $this->assertStringContainsString('bloquean confirmación', mb_strtolower($html));
+    }
+
+    public function test_confirm_planned_0900_1700_without_punches_ui_payload_regression(): void
+    {
+        // Reproduce el error manual: plan 09:00–17:00, sin fichajes, validadas 09–17,
+        // motivo «Prueba», y confirmed_schedule_shift_ids obsoleto (como tras republicar).
+        [, $shift] = $this->seedPublishedShift('2026-11-03 09:00:00', '2026-11-03 17:00:00');
+        $manager = User::where('username', 'manager')->first();
+        $this->actingAs($manager)->withSession(['company_id' => $this->company->id]);
+
+        // Simula fila UI con ID de turno que ya no está entre candidatos de solape.
+        WorkforceWorkdayValidation::create([
+            'company_id' => $this->company->id,
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'work_date' => '2026-11-03',
+            'status' => ValidationStatus::PENDING,
+            'match_status' => ValidationMatchStatus::MATCHED,
+            'confirmed_schedule_shift_ids' => [999999],
+            'lock_version' => 1,
+        ]);
+
+        $punchCountBefore = WorkforcePunchEvent::count();
+
+        $res = $this->postJson(route('workforce.validations.confirm-manual'), [
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'work_date' => '2026-11-03',
+            'workday_id' => null,
+            'proposal_intervals' => [
+                ['start' => '2026-11-03 09:00:00', 'end' => '2026-11-03 17:00:00', 'source' => 'manual'],
+            ],
+            'proposal_breaks' => [],
+            'confirmed_schedule_shift_ids' => [999999],
+            'reason' => 'Prueba',
+            'notes' => null,
+            'lock_version' => 1,
+        ]);
+
+        $res->assertOk()->assertJsonPath('ok', true);
+        $this->assertSame($punchCountBefore, WorkforcePunchEvent::count());
+
+        $validation = WorkforceWorkdayValidation::query()->whereDate('work_date', '2026-11-03')->first();
+        $this->assertSame(ValidationStatus::RECONCILED, $validation->status);
+        $this->assertNull($validation->workday_id);
+        $this->assertContains('manual_confirmation_without_punches', $validation->incident_flags);
+        $this->assertSame([(int) $shift->id], array_map('intval', $validation->confirmed_schedule_shift_ids ?? []));
+        $this->assertSame(8 * 3600, (int) $validation->duration_seconds);
+        $this->assertStringContainsString('Prueba', (string) $validation->notes);
+
+        $daily = WorkforceDailyLaborResult::query()
+            ->where('employee_id', $this->employee->id)
+            ->whereDate('work_date', '2026-11-03')
+            ->where('is_current', true)
+            ->first();
+        $this->assertNotNull($daily);
+        $this->assertSame(DailyLaborResultStatus::READY, $daily->status);
+        $this->assertSame(8 * 3600, (int) $daily->computable_seconds);
+    }
+
+    public function test_confirm_planned_workday_without_punches_audited(): void
+    {
+        [, $shift] = $this->seedPublishedShift('2026-11-03 10:00:00', '2026-11-03 18:00:00');
+        $manager = User::where('username', 'manager')->first();
+        $this->actingAs($manager)->withSession(['company_id' => $this->company->id]);
+
+        $punchCountBefore = WorkforcePunchEvent::count();
+
+        $res = $this->postJson(route('workforce.validations.confirm-manual'), [
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'work_date' => '2026-11-03',
+            'proposal_intervals' => [
+                ['start' => '2026-11-03 10:00:00', 'end' => '2026-11-03 18:00:00', 'source' => 'planned'],
+            ],
+            'confirmed_schedule_shift_ids' => [$shift->id],
+            'reason' => 'Olvido de fichaje',
+        ]);
+
+        $res->assertOk()->assertJsonPath('ok', true);
+        $this->assertSame($punchCountBefore, WorkforcePunchEvent::count());
+
+        $validation = WorkforceWorkdayValidation::query()->first();
+        $this->assertNotNull($validation);
+        $this->assertNull($validation->workday_id);
+        $this->assertSame(ValidationStatus::RECONCILED, $validation->status);
+        $this->assertContains('manual_confirmation_without_punches', $validation->incident_flags);
+        $this->assertSame(8 * 3600, (int) $validation->duration_seconds);
+        $this->assertDatabaseHas('workforce_audit_logs', [
+            'action' => 'validation.manual_confirmed_without_punches',
+            'subject_id' => $validation->id,
+        ]);
+        $this->assertDatabaseHas('workforce_workday_validation_events', [
+            'validation_id' => $validation->id,
+            'action' => 'manual_confirm_without_punches',
+        ]);
+
+        $daily = WorkforceDailyLaborResult::query()
+            ->where('company_id', $this->company->id)
+            ->where('store_id', $this->store->id)
+            ->where('employee_id', $this->employee->id)
+            ->whereDate('work_date', '2026-11-03')
+            ->where('is_current', true)
+            ->first();
+        $this->assertNotNull($daily);
+        $this->assertSame(DailyLaborResultStatus::READY, $daily->status);
+        $this->assertSame(8 * 3600, (int) $daily->computable_seconds);
+        $this->assertTrue((bool) $daily->validation_reconciled);
+    }
+
+    public function test_confirm_manual_requires_reason(): void
+    {
+        $this->seedPublishedShift('2026-11-03 10:00:00', '2026-11-03 18:00:00');
+        $manager = User::where('username', 'manager')->first();
+
+        $this->actingAs($manager)->withSession(['company_id' => $this->company->id])
+            ->postJson(route('workforce.validations.confirm-manual'), [
+                'store_id' => $this->store->id,
+                'employee_id' => $this->employee->id,
+                'work_date' => '2026-11-03',
+                'proposal_intervals' => [
+                    ['start' => '2026-11-03 10:00:00', 'end' => '2026-11-03 18:00:00', 'source' => 'manual'],
+                ],
+                'reason' => 'abc',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['reason']);
+    }
+
+    public function test_confirm_manual_without_plan_or_punches(): void
+    {
+        $manager = User::where('username', 'manager')->first();
+        $this->actingAs($manager)->withSession(['company_id' => $this->company->id]);
+
+        $this->postJson(route('workforce.validations.confirm-manual'), [
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'work_date' => '2026-11-04',
+            'proposal_intervals' => [
+                ['start' => '2026-11-04 09:00:00', 'end' => '2026-11-04 14:00:00', 'source' => 'manual'],
+            ],
+            'reason' => 'Trabajo no planificado, olvido de fichaje',
+        ])->assertOk();
+
+        $validation = WorkforceWorkdayValidation::query()->whereDate('work_date', '2026-11-04')->first();
+        $this->assertSame(ValidationStatus::RECONCILED, $validation->status);
+        $this->assertNull($validation->workday_id);
+        $this->assertSame(5 * 3600, (int) $validation->duration_seconds);
+    }
+
+    public function test_confirm_split_and_overnight_without_punches(): void
+    {
+        [, $shift] = $this->seedPublishedSplitShift(
+            '2026-11-03 10:00:00',
+            '2026-11-03 14:00:00',
+            '2026-11-03 16:00:00',
+            '2026-11-03 20:00:00'
+        );
+        $manager = User::where('username', 'manager')->first();
+        $this->actingAs($manager)->withSession(['company_id' => $this->company->id]);
+
+        $this->postJson(route('workforce.validations.confirm-manual'), [
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'work_date' => '2026-11-03',
+            'proposal_intervals' => [
+                ['start' => '2026-11-03 10:00:00', 'end' => '2026-11-03 14:00:00', 'source' => 'planned'],
+                ['start' => '2026-11-03 16:00:00', 'end' => '2026-11-03 20:00:00', 'source' => 'planned'],
+            ],
+            'confirmed_schedule_shift_ids' => [$shift->id],
+            'reason' => 'Olvido de fichaje jornada partida',
+        ])->assertOk();
+
+        $this->assertSame(8 * 3600, (int) WorkforceWorkdayValidation::query()->first()->duration_seconds);
+
+        $this->postJson(route('workforce.validations.confirm-manual'), [
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'work_date' => '2026-11-05',
+            'proposal_intervals' => [
+                ['start' => '2026-11-05 22:00:00', 'end' => '2026-11-06 06:00:00', 'source' => 'manual'],
+            ],
+            'reason' => 'Turno nocturno sin fichaje',
+        ])->assertOk();
+
+        $night = WorkforceWorkdayValidation::query()->whereDate('work_date', '2026-11-05')->first();
+        $this->assertSame(8 * 3600, (int) $night->duration_seconds);
+    }
+
+    public function test_confirm_with_single_punch_uses_validated_hours(): void
+    {
+        [, $shift] = $this->seedPublishedShift('2026-11-03 10:00:00', '2026-11-03 18:00:00');
+        $workday = WorkforceWorkday::create([
+            'uuid' => (string) Str::uuid(),
+            'company_id' => $this->company->id,
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'status' => WorkdayStatus::WORKING,
+            'opened_at' => '2026-11-03 10:05:00',
+            'timezone' => 'Europe/Madrid',
+        ]);
+        WorkforcePunchEvent::create([
+            'uuid' => (string) Str::uuid(),
+            'company_id' => $this->company->id,
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'workday_id' => $workday->id,
+            'type' => PunchType::CLOCK_IN,
+            'source' => 'online',
+            'sync_status' => PunchSyncStatus::ACCEPTED,
+            'idempotency_key' => (string) Str::uuid(),
+            'origin_recorded_at' => '2026-11-03 10:05:00',
+            'server_received_at' => '2026-11-03 10:05:00',
+            'server_accepted_at' => '2026-11-03 10:05:00',
+        ]);
+        $before = $this->punchEventFingerprints($workday->id);
+        $manager = User::where('username', 'manager')->first();
+        $this->actingAs($manager)->withSession(['company_id' => $this->company->id]);
+
+        $this->postJson(route('workforce.validations.confirm-manual'), [
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'work_date' => '2026-11-03',
+            'workday_id' => $workday->id,
+            'proposal_intervals' => [
+                ['start' => '2026-11-03 10:00:00', 'end' => '2026-11-03 18:00:00', 'source' => 'planned'],
+            ],
+            'confirmed_schedule_shift_ids' => [$shift->id],
+            'reason' => 'Olvido de fichaje de salida',
+        ])->assertOk();
+
+        $this->assertSame($before, $this->punchEventFingerprints($workday->id));
+        $validation = WorkforceWorkdayValidation::query()->first();
+        $this->assertContains('manual_confirmation_without_punches', $validation->incident_flags);
+        $this->assertSame((int) $workday->id, (int) $validation->workday_id);
+    }
+
+    public function test_confirm_manual_already_reconciled_rejected(): void
+    {
+        [, $shift] = $this->seedPublishedShift('2026-11-03 09:00:00', '2026-11-03 17:00:00');
+        $manager = User::where('username', 'manager')->first();
+        $this->actingAs($manager)->withSession(['company_id' => $this->company->id]);
+
+        $this->postJson(route('workforce.validations.confirm-manual'), [
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'work_date' => '2026-11-03',
+            'proposal_intervals' => [
+                ['start' => '2026-11-03 09:00:00', 'end' => '2026-11-03 17:00:00', 'source' => 'planned'],
+            ],
+            'confirmed_schedule_shift_ids' => [$shift->id],
+            'reason' => 'Olvido de fichaje',
+        ])->assertOk();
+
+        $this->postJson(route('workforce.validations.confirm-manual'), [
+            'store_id' => $this->store->id,
+            'employee_id' => $this->employee->id,
+            'work_date' => '2026-11-03',
+            'proposal_intervals' => [
+                ['start' => '2026-11-03 09:00:00', 'end' => '2026-11-03 17:00:00', 'source' => 'planned'],
+            ],
+            'confirmed_schedule_shift_ids' => [$shift->id],
+            'reason' => 'Segundo intento',
+        ])->assertStatus(422)->assertJsonValidationErrors(['status']);
+    }
+
+    public function test_confirm_manual_invalid_intervals_rejected(): void
+    {
+        $this->seedPublishedShift('2026-11-03 09:00:00', '2026-11-03 17:00:00');
+        $manager = User::where('username', 'manager')->first();
+
+        $this->actingAs($manager)->withSession(['company_id' => $this->company->id])
+            ->postJson(route('workforce.validations.confirm-manual'), [
+                'store_id' => $this->store->id,
+                'employee_id' => $this->employee->id,
+                'work_date' => '2026-11-03',
+                'proposal_intervals' => [
+                    ['start' => '2026-11-03 09:00:00', 'end' => '2026-11-03 14:00:00', 'source' => 'manual'],
+                    ['start' => '2026-11-03 13:00:00', 'end' => '2026-11-03 17:00:00', 'source' => 'manual'],
+                ],
+                'reason' => 'Olvido de fichaje',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['proposal_intervals']);
+    }
+
+    public function test_confirm_manual_cross_company_forbidden(): void
+    {
+        $manager = User::where('username', 'manager')->first();
+        $employeeB = Employee::create([
+            'company_id' => $this->companyB->id,
+            'full_name' => 'Otra',
+            'hours' => 40,
+            'start_date' => '2026-01-01',
+        ]);
+        $employeeB->stores()->attach($this->storeB->id);
+
+        $this->actingAs($manager)->withSession(['company_id' => $this->company->id])
+            ->postJson(route('workforce.validations.confirm-manual'), [
+                'store_id' => $this->store->id,
+                'employee_id' => $employeeB->id,
+                'work_date' => '2026-11-03',
+                'proposal_intervals' => [
+                    ['start' => '2026-11-03 10:00:00', 'end' => '2026-11-03 18:00:00', 'source' => 'manual'],
+                ],
+                'reason' => 'Intento cross-company',
+            ])
+            ->assertNotFound(); // scope multiempresa: no se expone el empleado de otra empresa
+    }
+
+    public function test_rest_or_absence_day_without_punches_is_not_an_incident(): void
+    {
+        $version = $this->makePlanVersion();
+        $type = WorkforceAbsenceType::create([
+            'company_id' => $this->company->id,
+            'code' => 'weekly_rest',
+            'name' => 'Descanso semanal',
+            'is_justified' => true,
+            'covers_scheduled_obligation' => true,
+            'is_absence_block' => true,
+            'counter_group' => 'included',
+            'is_active' => true,
+            'sort_order' => 1,
+        ]);
+        WorkforceScheduleAbsence::create([
+            'uuid' => (string) Str::uuid(),
+            'plan_version_id' => $version->id,
+            'employee_id' => $this->employee->id,
+            'absence_type_id' => $type->id,
+            'starts_on' => '2026-11-04',
+            'ends_on' => '2026-11-04',
+            'coverage_mode' => 'day',
+            'approval_status' => 'approved',
+        ]);
+
+        $payload = app(WorkdayValidationAssembler::class)->assembleWeek(
+            (int) $this->company->id,
+            (int) $this->store->id,
+            CarbonImmutable::parse('2026-11-02', 'Europe/Madrid'),
+            (int) $this->employee->id,
+        );
+
+        $row = collect($payload['rows'])->firstWhere('work_date', '2026-11-04');
+        $this->assertNotNull($row);
+        $this->assertTrue($row['is_expected_non_working']);
+        $this->assertTrue($row['is_absence_only_day']);
+        $this->assertFalse($row['can_manual_confirm']);
+        $this->assertSame(ValidationStatus::PENDING, $row['status']);
+        $this->assertSame([], $row['incidents']);
+        $this->assertSame(0, (int) collect($payload['days'])->firstWhere('date', '2026-11-04')['pending_count']);
+
+        $manager = User::where('username', 'manager')->first();
+        $html = $this->actingAs($manager)->withSession(['company_id' => $this->company->id])
+            ->get(route('workforce.validations.index', [
+                'store_id' => $this->store->id,
+                'week' => '2026-11-02',
+                'day' => '2026-11-04',
+                'view' => 'programados',
+            ]))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringNotContainsString('Día de ausencia/descanso sin fichajes', $html);
+        $this->assertStringNotContainsString('Sin planificación ni fichaje completo', $html);
+        // En Programados no debe listarse como jornada a validar.
+        $this->assertStringNotContainsString('data-key="'.$this->employee->id.'|2026-11-04"', $html);
+    }
+
+    public function test_planned_workday_without_punches_still_shows_sin_fichajes(): void
+    {
+        $this->seedPublishedShift('2026-11-03 10:00:00', '2026-11-03 18:00:00');
+
+        $payload = app(WorkdayValidationAssembler::class)->assembleWeek(
+            (int) $this->company->id,
+            (int) $this->store->id,
+            CarbonImmutable::parse('2026-11-02', 'Europe/Madrid'),
+            (int) $this->employee->id,
+        );
+
+        $row = collect($payload['rows'])->firstWhere('work_date', '2026-11-03');
+        $this->assertNotNull($row);
+        $this->assertFalse($row['is_expected_non_working']);
+        $this->assertTrue($row['can_manual_confirm']);
+        $this->assertContains('Sin fichajes', $row['incidents']);
+        $this->assertNotContains('Sin planificación ni fichaje completo.', $row['incidents']);
     }
 
     /**

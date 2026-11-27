@@ -3,6 +3,7 @@
 namespace App\Services\Workforce;
 
 use App\Models\Employee;
+use App\Models\WorkforceLaborPeriod;
 use App\Models\WorkforceSchedulePlanVersion;
 use App\Models\WorkforceWorkday;
 use App\Models\WorkforceWorkdayValidation;
@@ -17,6 +18,9 @@ use Illuminate\Support\Collection;
  */
 final class WorkdayValidationAssembler
 {
+    /** @var array<string, bool> companyId|Y-m => isClosed */
+    private array $closedPeriodCache = [];
+
     public function __construct(
         private readonly WorkdayShiftMatchingService $matching,
         private readonly EffectiveWorkdayService $effective,
@@ -161,7 +165,9 @@ final class WorkdayValidationAssembler
                     continue;
                 }
 
-                if (! in_array($row['status'], [ValidationStatus::RECONCILED], true)) {
+                // Días libres / solo ausencia no cuentan como jornada pendiente de validar.
+                if (! ($row['is_expected_non_working'] ?? false)
+                    && ! in_array($row['status'], [ValidationStatus::RECONCILED], true)) {
                     $dayPending++;
                     $pendingTotal++;
                 }
@@ -221,6 +227,12 @@ final class WorkdayValidationAssembler
         $effective = null;
         $incidents = [];
         $hoursConsolidated = false;
+        $plannedIntervals = $plannedSnapshot['intervals'] ?? [];
+        $plannedAbsences = $plannedSnapshot['absences'] ?? [];
+        // Día libre / ausencia: sin turno laboral planificado y sin fichajes → no es incidencia.
+        $isExpectedNonWorking = ! $workday && $plannedIntervals === [];
+        $isAbsenceOnlyDay = $isExpectedNonWorking && $plannedAbsences !== [];
+        $isRestDay = $isExpectedNonWorking && $plannedAbsences === [];
 
         if ($workday) {
             $resolved = $this->effective->resolve($workday);
@@ -238,24 +250,32 @@ final class WorkdayValidationAssembler
             if ($match['match_status'] === ValidationMatchStatus::AMBIGUOUS) {
                 $incidents[] = 'Asociación turno-jornada ambigua';
             }
-        } else {
+        } elseif (! $isExpectedNonWorking) {
+            // Había jornada planificada y faltan fichajes → sí es incidencia operativa.
             $incidents[] = 'Sin fichajes';
-            if (($plannedSnapshot['intervals'] ?? []) === [] && ($plannedSnapshot['absences'] ?? []) === []) {
-                $incidents[] = 'Sin horario planificado';
-            }
         }
 
-        if ($this->plannedIntervalsOverlap($plannedSnapshot['intervals'] ?? [])) {
+        $manualFlags = $validation?->incident_flags ?? [];
+        $isManualConfirmed = in_array('manual_confirmation_without_punches', $manualFlags, true)
+            || in_array('confirmed_non_working_day', $manualFlags, true);
+
+        if ($this->plannedIntervalsOverlap($plannedIntervals)) {
             $incidents[] = 'Turnos planificados solapados (no se tratan como un único intervalo)';
         }
 
         $status = $validation?->status ?? ValidationStatus::PENDING;
         if (! $validation) {
-            if ($incidents !== [] && ! ($workday && $hoursConsolidated && $match['match_status'] === ValidationMatchStatus::MATCHED)) {
-                $status = $this->deriveLiveStatus($match['match_status'], $incidents, $punched, $plannedSnapshot, $hoursConsolidated);
+            if ($isExpectedNonWorking) {
+                // Libre o ausencia: estado neutro, no «con incidencia».
+                $status = ValidationStatus::PENDING;
             } else {
                 $status = $this->deriveLiveStatus($match['match_status'], $incidents, $punched, $plannedSnapshot, $hoursConsolidated);
             }
+        } elseif ($isExpectedNonWorking
+            && in_array((string) $validation->status, [ValidationStatus::WITH_INCIDENT, ValidationStatus::PENDING], true)
+            && ! $isManualConfirmed) {
+            // Validación antigua marcada por el falso positivo: normalizar en UI.
+            $status = ValidationStatus::PENDING;
         }
 
         $matchStatus = $validation?->match_status ?? $match['match_status'];
@@ -274,18 +294,42 @@ final class WorkdayValidationAssembler
             savedIntervals: $validation?->proposal_intervals,
             savedMeta: $validation?->proposal_rule_meta,
             savedConfigId: $validation?->time_control_config_id,
+            expectedNonWorking: $isExpectedNonWorking,
         );
 
-        if (! empty($autoProposal['warnings'])) {
+        if (! empty($autoProposal['warnings']) && ! $isExpectedNonWorking) {
             foreach ($autoProposal['warnings'] as $warn) {
                 if (! in_array($warn, $incidents, true)) {
                     $incidents[] = $warn;
                 }
             }
         }
-
         $proposalIntervals = $autoProposal['intervals'];
         $proposalBreaks = $validation?->proposal_breaks ?? [];
+
+        $canBulk = $this->isBulkEligible($status, $matchStatus, $hoursConsolidated, $incidents, $validation, $punched, $plannedSnapshot);
+        $canManual = $this->canManualConfirm(
+            $status,
+            $matchStatus,
+            $workday,
+            $hoursConsolidated,
+            $plannedSnapshot,
+            $validation,
+            $isManualConfirmed,
+            $isExpectedNonWorking,
+        );
+        $periodClosed = $this->isPeriodClosed($companyId, $date);
+        $bulkBucket = $this->resolveBulkBucket(
+            status: $status,
+            canBulk: $canBulk,
+            canManual: $canManual,
+            isExpectedNonWorking: $isExpectedNonWorking,
+            periodClosed: $periodClosed,
+            matchStatus: $matchStatus,
+            hoursConsolidated: $hoursConsolidated,
+            incidents: $incidents,
+            workday: $workday,
+        );
 
         return [
             'key' => $employee->id.'|'.$date,
@@ -300,10 +344,12 @@ final class WorkdayValidationAssembler
             'match_status' => $matchStatus,
             'match_status_label' => ValidationMatchStatus::label($matchStatus),
             'match_candidates' => $match['candidates'],
-            'confirmed_schedule_shift_ids' => $validation?->confirmed_schedule_shift_ids ?? (
-                $matchStatus === ValidationMatchStatus::MATCHED
-                    ? [($match['candidates'][0]['schedule_shift_id'] ?? null)]
-                    : []
+            'confirmed_schedule_shift_ids' => $this->resolveConfirmedShiftIdsForRow(
+                $validation?->confirmed_schedule_shift_ids,
+                $matchStatus,
+                $match['candidates'] ?? [],
+                $plannedSnapshot,
+                $workday === null,
             ),
             'plan_version_id' => $validation?->plan_version_id ?? $match['plan_version_id'],
             'time_control_config_id' => $autoProposal['config_id'],
@@ -335,8 +381,172 @@ final class WorkdayValidationAssembler
             'incidents' => $incidents,
             'notes' => $validation?->notes,
             'reconciled_at' => optional($validation?->reconciled_at)?->toDateTimeString(),
-            'can_bulk' => $this->isBulkEligible($status, $matchStatus, $hoursConsolidated, $incidents, $validation, $punched, $plannedSnapshot),
+            'is_expected_non_working' => $isExpectedNonWorking,
+            'is_rest_day' => $isRestDay,
+            'is_absence_only_day' => $isAbsenceOnlyDay,
+            'non_working_label' => $isAbsenceOnlyDay
+                ? 'Ausencia/descanso programado'
+                : ($isRestDay ? 'Día libre' : null),
+            'can_bulk' => $canBulk,
+            'can_manual_confirm' => $canManual,
+            'manual_confirmation_without_punches' => $isManualConfirmed,
+            'manual_confirmation_label' => $isManualConfirmed
+                ? (in_array('confirmed_non_working_day', $manualFlags, true)
+                    ? 'Día no laboral confirmado'
+                    : 'Confirmación manual sin fichajes')
+                : null,
+            'period_closed' => $periodClosed,
+            'bulk_bucket' => $bulkBucket,
+            'bulk_selectable' => in_array($bulkBucket, ['ready', 'needs_manual'], true),
         ];
+    }
+
+    /**
+     * @param  list<string>  $incidents
+     */
+    public function resolveBulkBucket(
+        string $status,
+        bool $canBulk,
+        bool $canManual,
+        bool $isExpectedNonWorking,
+        bool $periodClosed,
+        string $matchStatus,
+        bool $hoursConsolidated,
+        array $incidents,
+        ?WorkforceWorkday $workday,
+    ): string {
+        if ($periodClosed) {
+            return 'closed';
+        }
+        if ($status === ValidationStatus::RECONCILED) {
+            return 'done';
+        }
+        if ($isExpectedNonWorking) {
+            return 'skip';
+        }
+        if ($canBulk) {
+            return 'ready';
+        }
+        if ($canManual) {
+            return 'needs_manual';
+        }
+
+        return 'blocked';
+    }
+
+    public function isPeriodClosed(int $companyId, string $workDate): bool
+    {
+        $periodKey = CarbonImmutable::parse($workDate, 'Europe/Madrid')->format('Y-m');
+        $cacheKey = $companyId.'|'.$periodKey;
+        if (array_key_exists($cacheKey, $this->closedPeriodCache)) {
+            return $this->closedPeriodCache[$cacheKey];
+        }
+
+        $period = WorkforceLaborPeriod::query()
+            ->where('company_id', $companyId)
+            ->where('period_type', 'calendar_month')
+            ->where('period_key', $periodKey)
+            ->first();
+
+        $closed = $period?->isClosed() ?? false;
+        $this->closedPeriodCache[$cacheKey] = $closed;
+
+        return $closed;
+    }
+
+    /**
+     * Evita enviar a la UI IDs de turno obsoletos (p. ej. tras republicar el plan).
+     * Sin fichajes, la referencia estable son los turnos planificados del día.
+     *
+     * @param  list<int>|null  $saved
+     * @param  list<array<string, mixed>>  $candidates
+     * @param  array<string, mixed>  $plannedSnapshot
+     * @return list<int>
+     */
+    private function resolveConfirmedShiftIdsForRow(
+        ?array $saved,
+        string $matchStatus,
+        array $candidates,
+        array $plannedSnapshot,
+        bool $withoutPunches,
+    ): array {
+        $plannedIds = collect($plannedSnapshot['intervals'] ?? [])
+            ->pluck('schedule_shift_id')
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+        $candidateIds = collect($candidates)
+            ->pluck('schedule_shift_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $allowed = $withoutPunches
+            ? array_values(array_unique(array_merge($plannedIds, $candidateIds)))
+            : $candidateIds;
+
+        $savedIds = collect($saved ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->values()
+            ->all();
+
+        if ($savedIds !== []) {
+            $validSaved = array_values(array_intersect($savedIds, $allowed !== [] ? $allowed : $savedIds));
+            if ($validSaved !== []) {
+                return $validSaved;
+            }
+            // Guardados obsoletos: no reenviar IDs inválidos.
+        }
+
+        if ($matchStatus === ValidationMatchStatus::MATCHED && $candidateIds !== []) {
+            return [$candidateIds[0]];
+        }
+
+        if ($withoutPunches && count($plannedIds) === 1) {
+            return $plannedIds;
+        }
+
+        if ($withoutPunches && $plannedIds !== []) {
+            return $plannedIds;
+        }
+
+        return [];
+    }
+
+    /**
+     * @param  array<string, mixed>  $plannedSnapshot
+     */
+    private function canManualConfirm(
+        string $status,
+        string $matchStatus,
+        ?WorkforceWorkday $workday,
+        bool $hoursConsolidated,
+        array $plannedSnapshot,
+        ?WorkforceWorkdayValidation $validation,
+        bool $alreadyManual,
+        bool $expectedNonWorking = false,
+    ): bool {
+        if ($alreadyManual || $status === ValidationStatus::RECONCILED) {
+            return false;
+        }
+        if ($expectedNonWorking) {
+            // Libre / ausencia: no requiere confirmación de jornada.
+            return false;
+        }
+        if ($status === ValidationStatus::CORRECTION_PENDING) {
+            return false;
+        }
+        if ($matchStatus === ValidationMatchStatus::AMBIGUOUS
+            && empty($validation?->confirmed_schedule_shift_ids)) {
+            return false;
+        }
+        // Turno planificado sin fichajes, o fichaje incompleto: se puede validar con motivo.
+        if (! $workday) {
+            return true;
+        }
+
+        return ! $hoursConsolidated;
     }
 
     /**
@@ -366,7 +576,22 @@ final class WorkdayValidationAssembler
         ?array $savedIntervals,
         ?array $savedMeta,
         ?int $savedConfigId,
+        bool $expectedNonWorking = false,
     ): array {
+        if ($expectedNonWorking) {
+            $absences = $plannedSnapshot['absences'] ?? [];
+
+            return [
+                'intervals' => [],
+                'meta' => ['reason' => $absences !== [] ? 'scheduled_absence' : 'rest_day'],
+                'config_id' => $savedConfigId,
+                'rule_label' => $absences !== [] ? 'Ausencia/descanso programado' : 'Día libre',
+                'auto_filled' => false,
+                'requires_manual' => false,
+                'warnings' => [],
+            ];
+        }
+
         if (is_array($savedIntervals) && $savedIntervals !== []) {
             return [
                 'intervals' => $savedIntervals,

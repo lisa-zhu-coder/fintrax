@@ -38,7 +38,10 @@
     data-can-correct="{{ $canCorrect ? '1' : '0' }}"
     data-propose-url="{{ route('workforce.validations.propose') }}"
     data-confirm-url="{{ route('workforce.validations.confirm') }}"
+    data-confirm-manual-url="{{ route('workforce.validations.confirm-manual') }}"
     data-bulk-preview-url="{{ route('workforce.validations.bulk-preview') }}"
+    data-bulk-review-url="{{ route('workforce.validations.bulk-review') }}"
+    data-bulk-confirm-url="{{ route('workforce.validations.bulk-confirm') }}"
     data-bulk-reconcile-url="{{ route('workforce.validations.reconcile-bulk') }}"
     data-active-day="{{ $activeDay }}"
 >
@@ -82,7 +85,8 @@
                     </button>
                 @endif
                 @if($canReconcile)
-                    <button type="button" id="btn-bulk-reconcile" class="rounded-lg bg-[#25AD9F] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90">Confirmar la jornada</button>
+                    <span class="text-[11px] text-slate-500 tabular-nums hidden" data-bulk-selected-count>0 seleccionadas</span>
+                    <button type="button" id="btn-bulk-reconcile" class="rounded-lg bg-[#25AD9F] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-40" disabled>Confirmar seleccionadas</button>
                 @endif
             </div>
         </div>
@@ -186,7 +190,13 @@
         @endforeach
     @else
     @foreach($payload['days'] as $day)
-        @php $dayRows = $rowsByDate->get($day['date'], collect()); @endphp
+        @php
+            $dayRows = $rowsByDate->get($day['date'], collect())->filter(function ($r) {
+                // Programados: solo jornadas con turno o fichaje (libres/ausencias van a la otra pestaña).
+                return ($r['planned']['intervals'] ?? []) !== []
+                    || ($r['punched']['intervals'] ?? []) !== [];
+            })->values();
+        @endphp
         <section
             class="day-panel rounded-xl bg-white dark:bg-slate-800 ring-1 ring-slate-200/80 dark:ring-slate-700 overflow-hidden {{ $activeDay === $day['date'] ? '' : 'hidden' }}"
             data-day-panel="{{ $day['date'] }}"
@@ -260,8 +270,13 @@
                                         || str_contains($l, 'corrección pendiente')
                                         || str_contains($l, 'incompleto');
                                 };
-                                $hasBlockingIncident = in_array($row['status'], ['with_incident', 'correction_pending'], true)
-                                    || collect($rowIncidents)->contains(fn ($i) => $incidentDanger((string) $i));
+                                $canManualConfirm = (bool) ($row['can_manual_confirm'] ?? false);
+                                $bulkBucket = (string) ($row['bulk_bucket'] ?? 'blocked');
+                                $bulkSelectable = (bool) ($row['bulk_selectable'] ?? false);
+                                $hasBlockingIncident = (
+                                        in_array($row['status'], ['with_incident', 'correction_pending'], true)
+                                        || collect($rowIncidents)->contains(fn ($i) => $incidentDanger((string) $i))
+                                    ) && ! $canManualConfirm;
                                 $noteText = trim((string) ($row['notes'] ?? ''));
                                 $correctionUrl = ! empty($row['workday_id']) && $canCorrect
                                     ? route('workforce.corrections.create', [
@@ -298,7 +313,19 @@
                                 data-blocks-confirm="{{ $hasBlockingIncident ? '1' : '0' }}"
                                 data-row='@json($row)'>
                                 <td class="wv-sticky-check px-1.5 py-1 align-middle">
-                                    <input type="checkbox" class="row-check" value="{{ $row['validation_id'] }}" data-can-bulk="{{ $row['can_bulk'] ? '1' : '0' }}" @disabled(! $row['validation_id'] || ! $row['can_bulk'])>
+                                    <input
+                                        type="checkbox"
+                                        class="row-check"
+                                        value="{{ $row['key'] }}"
+                                        data-employee-id="{{ $row['employee_id'] }}"
+                                        data-work-date="{{ $row['work_date'] }}"
+                                        data-validation-id="{{ $row['validation_id'] ?? '' }}"
+                                        data-lock-version="{{ $row['lock_version'] ?? 1 }}"
+                                        data-bucket="{{ $bulkBucket }}"
+                                        data-can-bulk="{{ $row['can_bulk'] ? '1' : '0' }}"
+                                        data-can-manual="{{ $canManualConfirm ? '1' : '0' }}"
+                                        @disabled(! $bulkSelectable)
+                                    >
                                 </td>
                                 <td class="wv-sticky-emp wv-col-emp align-middle">
                                     <div class="flex items-center gap-1.5 min-w-0">
@@ -310,6 +337,9 @@
                                             'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300' => in_array($row['status'], ['with_differences', 'correction_pending', 'reopened'], true),
                                             'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300' => $row['status'] === 'with_incident',
                                         ]) title="{{ $row['match_status_label'] }}">{{ $row['status_label'] }}</span>
+                                        @if(!empty($row['manual_confirmation_label']))
+                                            <span class="shrink-0 inline-flex rounded px-1 py-0.5 text-[9px] font-medium text-slate-500 dark:text-slate-400 ring-1 ring-slate-200 dark:ring-slate-600" title="{{ $row['manual_confirmation_label'] }}">Manual</span>
+                                        @endif
                                     </div>
                                 </td>
                                 <td class="px-1.5 py-1 wv-group-plan wv-sep-start align-middle">
@@ -475,14 +505,15 @@
                                 </td>
                                 <td class="px-1.5 py-1 align-middle whitespace-nowrap">
                                     <div class="inline-flex items-center gap-1">
-                                        @if($canReconcile && $row['validation_id'])
+                                        @if($canReconcile && ($row['validation_id'] || $canManualConfirm || $canPropose))
                                             <button
                                                 type="button"
                                                 class="btn-reconcile wv-btn-primary"
                                                 data-id="{{ $row['validation_id'] }}"
                                                 data-lock="{{ $row['lock_version'] }}"
+                                                data-manual="{{ $canManualConfirm ? '1' : '0' }}"
                                                 @disabled($hasBlockingIncident)
-                                                title="{{ $hasBlockingIncident ? 'Hay incidencias que bloquean la confirmación' : 'Confirmar jornada' }}"
+                                                title="{{ $hasBlockingIncident ? 'Hay incidencias que bloquean la confirmación' : ($canManualConfirm ? 'Confirmar sin fichajes (requiere motivo)' : 'Confirmar jornada') }}"
                                             >Confirmar</button>
                                         @elseif($canPropose)
                                             <button type="button" class="btn-save-proposal wv-btn-secondary">Guardar</button>
@@ -491,8 +522,11 @@
                                             <summary class="wv-btn-ghost" title="Más acciones" aria-label="Más acciones">···</summary>
                                             <div class="absolute right-0 z-30 mt-1 w-48 rounded-xl bg-white dark:bg-slate-800 py-1 shadow-lg ring-1 ring-slate-200 dark:ring-slate-600">
                                                 @if($canPropose)
+                                                    <button type="button" class="btn-fill-planned block w-full px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-slate-700">Usar horas planificadas</button>
                                                     <button type="button" class="btn-save-proposal block w-full px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-slate-700">Guardar propuesta</button>
-                                                    <button type="button" class="btn-confirm-correction block w-full px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-slate-700">Confirmar c/ corrección</button>
+                                                    @if(!empty($row['workday_id']))
+                                                        <button type="button" class="btn-confirm-correction block w-full px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-slate-700">Confirmar c/ corrección</button>
+                                                    @endif
                                                 @endif
                                                 @if($correctionUrl)
                                                     <a href="{{ $correctionUrl }}" class="block w-full px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-slate-700">Solicitar corrección</a>
@@ -562,6 +596,8 @@
         </form>
     </dialog>
 
+    @include('workforce.admin.time-control._bulk_confirm_modal')
+
     {{-- Modal notas --}}
     <dialog id="wv-notes-modal" class="wv-dialog" aria-labelledby="wv-notes-title">
         <form id="wv-notes-form" class="wv-dialog-card" novalidate>
@@ -597,5 +633,5 @@
 @include('workforce.admin.validations._table_styles')
 
 
-<script src="{{ asset('workforce/js/workday-validation.js') }}?v=8" defer></script>
+<script src="{{ asset('workforce/js/workday-validation.js') }}?v=9" defer></script>
 @endsection

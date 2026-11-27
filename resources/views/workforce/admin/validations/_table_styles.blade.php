@@ -202,6 +202,21 @@
     .wv-popover-more { margin-top: 0.4rem; font-size: 11px; font-weight: 700; color: #25AD9F; background: none; border: 0; cursor: pointer; }
 
     .wv-dialog { border: 0; padding: 0; background: transparent; max-width: 26rem; width: calc(100vw - 2rem); }
+    .wv-bulk-dialog { max-width: 32rem; }
+    .wv-bulk-row {
+        display: flex; align-items: flex-start; gap: 0.5rem;
+        border-radius: 0.5rem; padding: 0.4rem 0.5rem;
+        background: #f8fafc; font-size: 12px;
+    }
+    .dark .wv-bulk-row { background: rgba(15,23,42,.35); }
+    .wv-bulk-row .wv-bulk-meta { min-width: 0; flex: 1; }
+    .wv-bulk-row .wv-bulk-name { font-weight: 700; color: #0f172a; }
+    .dark .wv-bulk-row .wv-bulk-name { color: #f1f5f9; }
+    .wv-bulk-badge {
+        display: inline-flex; border-radius: 999px; padding: 0.1rem 0.4rem;
+        font-size: 9px; font-weight: 700; background: #fff7ed; color: #c2410c;
+    }
+    .dark .wv-bulk-badge { background: rgba(154,52,18,.25); color: #fdba74; }
     .wv-dialog::backdrop { background: rgba(15,23,42,.45); }
     .wv-dialog-card {
         border-radius: 1rem; background: #fff; box-shadow: 0 20px 40px -20px rgba(15,23,42,.5);

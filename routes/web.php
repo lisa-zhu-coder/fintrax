@@ -303,7 +303,10 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
     Route::get('/workforce/validations', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'index'])->name('workforce.validations.index');
     Route::post('/workforce/validations/propose', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'propose'])->name('workforce.validations.propose');
     Route::post('/workforce/validations/confirm', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'confirm'])->name('workforce.validations.confirm');
+    Route::post('/workforce/validations/confirm-manual', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'confirmManual'])->name('workforce.validations.confirm-manual');
     Route::post('/workforce/validations/bulk-preview', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'bulkPreview'])->name('workforce.validations.bulk-preview');
+    Route::post('/workforce/validations/bulk-review', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'bulkReview'])->name('workforce.validations.bulk-review');
+    Route::post('/workforce/validations/bulk-confirm', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'bulkConfirm'])->name('workforce.validations.bulk-confirm');
     Route::post('/workforce/validations/reconcile-bulk', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'reconcileBulk'])->name('workforce.validations.reconcile-bulk');
     Route::post('/workforce/validations/{validation}/reconcile', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'reconcile'])->name('workforce.validations.reconcile');
     Route::post('/workforce/validations/{validation}/reopen', [\App\Http\Controllers\Workforce\WorkdayValidationController::class, 'reopen'])->name('workforce.validations.reopen');

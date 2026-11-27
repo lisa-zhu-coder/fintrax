@@ -37,11 +37,28 @@ class TimeControlEmployeesController extends Controller
         $storeId = $this->resolveStoreId($request, $stores);
         $store = Store::query()->findOrFail($storeId);
 
+        $periodMode = $request->input('period', 'week') === 'month' ? 'month' : 'week';
         $weekParam = $request->input('week');
         $weekStart = $weekParam
             ? CarbonImmutable::parse($weekParam, 'Europe/Madrid')
             : CarbonImmutable::now('Europe/Madrid');
         [$start, $end] = $this->plans->weekBounds($weekStart);
+
+        $monthInput = (string) $request->input('month', $start->format('Y-m'));
+        try {
+            $monthAnchor = CarbonImmutable::createFromFormat('Y-m', $monthInput, 'Europe/Madrid')->startOfMonth();
+        } catch (\Throwable) {
+            $monthAnchor = $start->startOfMonth();
+            $monthInput = $monthAnchor->format('Y-m');
+        }
+
+        if ($periodMode === 'month') {
+            $rangeStart = $monthAnchor->startOfMonth();
+            $rangeEnd = $monthAnchor->endOfMonth();
+        } else {
+            $rangeStart = $start;
+            $rangeEnd = $end;
+        }
 
         $employees = Employee::query()
             ->whereHas('stores', fn ($q) => $q->where('stores.id', $store->id))
@@ -56,22 +73,47 @@ class TimeControlEmployeesController extends Controller
         }
 
         $payload = $employeeId > 0
-            ? $this->assembler->assembleWeek(
-                (int) $store->company_id,
-                (int) $store->id,
-                $start,
-                $employeeId,
-                null,
-            )
+            ? ($periodMode === 'month'
+                ? $this->assembleEmployeeMonth(
+                    (int) $store->company_id,
+                    (int) $store->id,
+                    $monthAnchor,
+                    $employeeId,
+                )
+                : $this->assembler->assembleWeek(
+                    (int) $store->company_id,
+                    (int) $store->id,
+                    $start,
+                    $employeeId,
+                    null,
+                ))
             : ['rows' => [], 'days' => [], 'pending_total' => 0, 'plan_version' => null];
 
-        $payload = $this->attachDailyLaborSummaries($payload, (int) $store->company_id, (int) $store->id, $start, $end);
+        $payload = $this->attachDailyLaborSummaries(
+            $payload,
+            (int) $store->company_id,
+            (int) $store->id,
+            $rangeStart,
+            $rangeEnd,
+        );
+
+        // En mes: no listar libres/ausencias sin turno (solo jornadas operativas).
+        if ($periodMode === 'month') {
+            $payload['rows'] = collect($payload['rows'] ?? [])
+                ->filter(fn ($r) => ! ($r['is_expected_non_working'] ?? false)
+                    && (
+                        ($r['planned']['intervals'] ?? []) !== []
+                        || ($r['punched']['intervals'] ?? []) !== []
+                        || ($r['status'] ?? '') === ValidationStatus::RECONCILED
+                    ))
+                ->values()
+                ->all();
+        }
 
         $rows = collect($payload['rows'] ?? []);
         $confirmed = $rows->where('status', ValidationStatus::RECONCILED)->count();
         $reviewable = $rows->filter(fn ($r) => ($r['planned']['intervals'] ?? []) !== []
-            || ($r['punched']['intervals'] ?? []) !== []
-            || ($r['planned']['absences'] ?? []) !== [])->count();
+            || ($r['punched']['intervals'] ?? []) !== [])->count();
         $lateCount = $rows->filter(function ($r) {
             return collect($r['incidents'] ?? [])->contains(function ($inc) {
                 $l = mb_strtolower((string) $inc);
@@ -87,8 +129,8 @@ class TimeControlEmployeesController extends Controller
             $employees,
             (int) $store->company_id,
             (int) $store->id,
-            $start,
-            $end,
+            $rangeStart,
+            $rangeEnd,
         );
 
         $search = trim((string) $request->input('q', ''));
@@ -107,6 +149,14 @@ class TimeControlEmployeesController extends Controller
             'prevWeek' => $start->subWeek()->toDateString(),
             'nextWeek' => $start->addWeek()->toDateString(),
             'weekNumber' => (int) $start->isoWeek(),
+            'periodMode' => $periodMode,
+            'monthInput' => $monthInput,
+            'monthStart' => $monthAnchor,
+            'monthEnd' => $monthAnchor->endOfMonth(),
+            'prevMonth' => $monthAnchor->subMonth()->format('Y-m'),
+            'nextMonth' => $monthAnchor->addMonth()->format('Y-m'),
+            'rangeStart' => $rangeStart,
+            'rangeEnd' => $rangeEnd,
             'employees' => $employees,
             'employeeSummaries' => $employeeSummaries,
             'employeeId' => $employeeId ?: null,
@@ -125,6 +175,71 @@ class TimeControlEmployeesController extends Controller
             'focusWorkdayId' => null,
             'activeTab' => TimeControlNav::TAB_EMPLEADOS,
         ]);
+    }
+
+    /**
+     * Ensambla todas las semanas del mes natural para un empleado.
+     *
+     * @return array<string, mixed>
+     */
+    private function assembleEmployeeMonth(
+        int $companyId,
+        int $storeId,
+        CarbonImmutable $monthAnchor,
+        int $employeeId,
+    ): array {
+        $monthStart = $monthAnchor->startOfMonth();
+        $monthEnd = $monthAnchor->endOfMonth();
+        $cursor = $monthStart->startOfWeek(CarbonImmutable::MONDAY);
+        $last = $monthEnd->startOfWeek(CarbonImmutable::MONDAY);
+
+        $rows = [];
+        $days = [];
+        $pendingTotal = 0;
+        $seenKeys = [];
+
+        while ($cursor->lte($last)) {
+            $weekPayload = $this->assembler->assembleWeek($companyId, $storeId, $cursor, $employeeId, null);
+            foreach ($weekPayload['days'] ?? [] as $day) {
+                $date = $day['date'] ?? null;
+                if (! $date || $date < $monthStart->toDateString() || $date > $monthEnd->toDateString()) {
+                    continue;
+                }
+                if (! isset($seenKeys['day:'.$date])) {
+                    $days[] = $day;
+                    $seenKeys['day:'.$date] = true;
+                }
+            }
+            foreach ($weekPayload['rows'] ?? [] as $row) {
+                $date = $row['work_date'] ?? null;
+                $key = $row['key'] ?? null;
+                if (! $date || ! $key) {
+                    continue;
+                }
+                if ($date < $monthStart->toDateString() || $date > $monthEnd->toDateString()) {
+                    continue;
+                }
+                if (isset($seenKeys['row:'.$key])) {
+                    continue;
+                }
+                $rows[] = $row;
+                $seenKeys['row:'.$key] = true;
+            }
+            $pendingTotal += (int) ($weekPayload['pending_total'] ?? 0);
+            $cursor = $cursor->addWeek();
+        }
+
+        usort($days, fn ($a, $b) => strcmp($a['date'], $b['date']));
+        usort($rows, fn ($a, $b) => strcmp($a['work_date'], $b['work_date']));
+
+        return [
+            'week_start' => $monthStart->toDateString(),
+            'week_end' => $monthEnd->toDateString(),
+            'plan_version' => null,
+            'days' => $days,
+            'rows' => $rows,
+            'pending_total' => $pendingTotal,
+        ];
     }
 
     /**

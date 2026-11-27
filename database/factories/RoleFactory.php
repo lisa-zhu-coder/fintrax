@@ -11,7 +11,7 @@ class RoleFactory extends Factory
     public function definition(): array
     {
         return [
-            'key' => 'empleado',
+            'key' => 'role_'.fake()->unique()->numerify('####'),
             'name' => 'Empleado',
             'description' => 'Rol de empleado',
             'level' => 3,

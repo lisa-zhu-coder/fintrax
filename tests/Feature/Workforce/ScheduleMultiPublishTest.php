@@ -192,6 +192,54 @@ class ScheduleMultiPublishTest extends TestCase
         $this->assertCount(3, $again['published']);
     }
 
+    public function test_batch_id_cannot_be_reused_for_another_store_or_week_set(): void
+    {
+        $otherStore = Store::create([
+            'company_id' => $this->company->id,
+            'name' => 'Centro secundario',
+            'slug' => 'centro-secundario-mp',
+        ]);
+        $this->employee->stores()->attach($otherStore->id);
+        $week = '2026-11-30';
+        $otherDraft = app(SchedulePlanService::class)->getOrCreateDraft(
+            $otherStore,
+            CarbonImmutable::parse($week, 'Europe/Madrid'),
+            $this->admin,
+        )['draft'];
+        app(SchedulePlanService::class)->createShift($otherDraft, [
+            'employee_id' => $this->employee->id,
+            'slots' => [[
+                'starts_at' => $week.' 09:00:00',
+                'ends_at' => $week.' 17:00:00',
+            ]],
+        ], $this->admin);
+
+        $batchId = (string) Str::uuid();
+        app(SchedulePublishService::class)->publishMany(
+            $otherStore,
+            [$week],
+            $this->admin,
+            $batchId,
+        );
+
+        foreach ([
+            [$this->store, [$week]],
+            [$otherStore, ['2026-12-07']],
+        ] as [$store, $weeks]) {
+            try {
+                app(SchedulePublishService::class)->publishMany(
+                    $store,
+                    $weeks,
+                    $this->admin,
+                    $batchId,
+                );
+                $this->fail('No debe reutilizarse un lote para otra tienda o semanas.');
+            } catch (ValidationException $e) {
+                $this->assertArrayHasKey('batch_id', $e->errors());
+            }
+        }
+    }
+
     public function test_batch_rolls_back_when_one_week_not_publishable(): void
     {
         $draft = app(SchedulePlanService::class)->getOrCreateDraft(

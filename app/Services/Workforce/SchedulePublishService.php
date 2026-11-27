@@ -75,17 +75,35 @@ final class SchedulePublishService
 
         $batchId = $batchId ?: (string) Str::uuid();
 
-        // Idempotencia: si el batch ya existe, devolver las publicadas de ese batch.
+        // Idempotencia: el batch solo puede reutilizarse para la misma tienda
+        // y exactamente el mismo conjunto de semanas.
         $existing = WorkforceSchedulePlanVersion::query()
             ->where('publish_batch_id', $batchId)
             ->where('status', 'published')
             ->with('plan')
             ->get();
         if ($existing->isNotEmpty()) {
+            $belongsToStore = $existing->every(fn (WorkforceSchedulePlanVersion $version) =>
+                (int) $version->plan?->company_id === (int) $store->company_id
+                && (int) $version->plan?->store_id === (int) $store->id
+            );
+            $existingWeeks = $existing
+                ->map(fn (WorkforceSchedulePlanVersion $version) => $version->plan->period_start->format('Y-m-d'))
+                ->sort()
+                ->values()
+                ->all();
+            $requestedWeeks = collect($normalized)->sort()->values()->all();
+
+            if (! $belongsToStore || $existingWeeks !== $requestedWeeks) {
+                throw ValidationException::withMessages([
+                    'batch_id' => 'El identificador de publicación ya se utilizó para otra operación.',
+                ]);
+            }
+
             return [
                 'batch_id' => $batchId,
                 'published' => $existing->all(),
-                'weeks' => $existing->map(fn ($v) => $v->plan->period_start->format('Y-m-d'))->all(),
+                'weeks' => $existingWeeks,
             ];
         }
 

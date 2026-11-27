@@ -144,6 +144,7 @@ trait CreatesWorkforceSchema
             $table->string('theme', 16)->default('system');
             $table->string('status', 32)->default('pending');
             $table->string('activation_code_hash')->nullable();
+            $table->text('activation_code_encrypted')->nullable();
             $table->timestamp('activation_expires_at')->nullable();
             $table->timestamp('activation_used_at')->nullable();
             $table->string('token_hash')->nullable()->unique();
@@ -281,6 +282,7 @@ trait CreatesWorkforceSchema
             $table->unsignedBigInteger('published_by')->nullable();
             $table->timestamp('published_at')->nullable();
             $table->text('notes')->nullable();
+            $table->uuid('publish_batch_id')->nullable()->index();
             $table->timestamps();
         });
 
@@ -327,6 +329,8 @@ trait CreatesWorkforceSchema
             $table->unsignedBigInteger('schedule_shift_id');
             $table->timestamp('starts_at');
             $table->timestamp('ends_at');
+            $table->smallInteger('starts_utc_offset_minutes')->nullable();
+            $table->smallInteger('ends_utc_offset_minutes')->nullable();
             $table->unsignedInteger('sort_order')->default(0);
             $table->timestamps();
         });
@@ -620,6 +624,96 @@ trait CreatesWorkforceSchema
                 ['company_id', 'store_id', 'employee_id', 'work_date', 'calculation_version'],
                 'wf_daily_labor_calc_version_unique'
             );
+        });
+
+        Schema::create('workforce_labor_periods', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->string('period_type', 32)->default('calendar_month');
+            $table->string('period_key', 16);
+            $table->date('starts_on');
+            $table->date('ends_on');
+            $table->string('status', 32)->default('open');
+            $table->unsignedInteger('closure_version')->default(0);
+            $table->json('blocking_reasons')->nullable();
+            $table->timestamp('closed_at')->nullable();
+            $table->unsignedBigInteger('closed_by')->nullable();
+            $table->timestamp('reopened_at')->nullable();
+            $table->unsignedBigInteger('reopened_by')->nullable();
+            $table->text('reopen_reason')->nullable();
+            $table->json('snapshot')->nullable();
+            $table->timestamps();
+            $table->unique(['company_id', 'period_type', 'period_key'], 'wf_labor_periods_unique');
+        });
+
+        Schema::create('workforce_monthly_labor_balances', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
+            $table->unsignedBigInteger('labor_period_id')->nullable();
+            $table->string('period_type', 32)->default('calendar_month');
+            $table->string('period_key', 16);
+            $table->date('starts_on');
+            $table->date('ends_on');
+            $table->unsignedBigInteger('labor_policy_id')->nullable();
+            $table->unsignedInteger('labor_policy_version')->nullable();
+            $table->unsignedInteger('contractual_seconds')->nullable();
+            $table->boolean('contractual_resolved')->default(false);
+            $table->unsignedInteger('planned_seconds')->default(0);
+            $table->unsignedInteger('registered_seconds')->default(0);
+            $table->unsignedInteger('validated_seconds')->default(0);
+            $table->unsignedInteger('computable_seconds')->default(0);
+            $table->unsignedInteger('absence_included_seconds')->default(0);
+            $table->unsignedInteger('absence_excluded_seconds')->default(0);
+            $table->unsignedInteger('absence_neutral_seconds')->default(0);
+            $table->unsignedInteger('absence_coverage_seconds')->default(0);
+            $table->integer('diff_computable_vs_contractual_seconds')->nullable();
+            $table->integer('diff_planned_vs_contractual_seconds')->nullable();
+            $table->integer('diff_computable_vs_planned_seconds')->nullable();
+            $table->unsignedInteger('pending_days')->default(0);
+            $table->unsignedInteger('ambiguous_days')->default(0);
+            $table->unsignedInteger('ready_days')->default(0);
+            $table->json('store_ids')->nullable();
+            $table->json('store_breakdown')->nullable();
+            $table->json('weekly_breakdown')->nullable();
+            $table->json('daily_result_ids')->nullable();
+            $table->json('review_reasons')->nullable();
+            $table->json('absence_snapshot')->nullable();
+            $table->json('inputs_snapshot')->nullable();
+            $table->string('status', 32)->default('open');
+            $table->boolean('is_current')->default(true);
+            $table->unsignedInteger('calculation_version')->default(1);
+            $table->unsignedInteger('algorithm_version')->default(1);
+            $table->timestamp('calculated_at')->nullable();
+            $table->unsignedBigInteger('calculated_by')->nullable();
+            $table->unsignedBigInteger('supersedes_id')->nullable();
+            $table->timestamps();
+            $table->unique(
+                ['company_id', 'employee_id', 'period_type', 'period_key', 'calculation_version'],
+                'wf_monthly_balances_version_unique'
+            );
+        });
+
+        Schema::create('workforce_store_operating_hours', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('store_id')->constrained('stores')->cascadeOnDelete();
+            $table->unsignedInteger('version')->default(1);
+            $table->timestamp('effective_from');
+            $table->timestamp('effective_to')->nullable();
+            $table->boolean('is_active')->default(true);
+            $table->time('opening_time')->nullable();
+            $table->time('closing_time')->nullable();
+            $table->boolean('closes_next_day')->default(false);
+            $table->time('operational_day_start')->nullable();
+            $table->string('timezone', 64)->default('Europe/Madrid');
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->text('change_notes')->nullable();
+            $table->timestamps();
+            $table->unique(['company_id', 'store_id', 'version'], 'wf_store_op_hours_version_unique');
         });
     }
 }

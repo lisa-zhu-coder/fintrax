@@ -19,9 +19,11 @@ use App\Models\WorkforceSchedulePlanVersion;
 use App\Models\WorkforceWorkday;
 use App\Models\WorkforceWorkdayValidation;
 use App\Services\Workforce\AdditionalHourAuthorizationService;
+use App\Services\Workforce\HourBankService;
 use App\Services\Workforce\AdditionalHourDetectionService;
 use App\Services\Workforce\ContractProfileService;
 use App\Services\Workforce\LaborPeriodCloseService;
+use App\Services\Workforce\LaborPolicyService;
 use App\Services\Workforce\MonthlyLaborBalanceService;
 use App\Workforce\AdditionalHourCaseStatus;
 use App\Workforce\AdditionalHourDecisionType;
@@ -598,12 +600,7 @@ class AdditionalHoursPhase444Test extends TestCase
 
         $this->actingAs($this->reviewer)
             ->get(route('workforce.additional-hours.index', ['month' => '2026-11']))
-            ->assertOk()
-            ->assertSee('Horas adicionales')
-            ->assertSee('Ana Adicionales')
-            ->assertSee('Tienda 1')
-            ->assertSee('Tienda 2')
-            ->assertSee('dark:bg-slate-800');
+            ->assertRedirect(route('workforce.hour-bank.index'));
 
         $this->actingAs($this->reviewer)
             ->get(route('workforce.additional-hours.show', $case))
@@ -642,9 +639,7 @@ class AdditionalHoursPhase444Test extends TestCase
         $this->assertSame(AdditionalHourCaseStatus::NONE, $negCase->status);
         $this->actingAs($this->reviewer)
             ->get(route('workforce.additional-hours.index', ['month' => '2026-11']))
-            ->assertOk()
-            ->assertSee('Sin horas adicionales')
-            ->assertDontSee('>Sin diferencia<', false);
+            ->assertRedirect(route('workforce.hour-bank.index'));
 
         $foreign = Employee::create([
             'company_id' => $this->companyB->id,
@@ -686,6 +681,79 @@ class AdditionalHoursPhase444Test extends TestCase
 
         $case = $this->detection->syncFromBalance($nov, $this->admin, true);
         $this->assertGreaterThan(0, (int) $case->candidate_seconds);
+    }
+
+    public function test_hour_bank_shows_pending_review_without_paid_column(): void
+    {
+        $case = $this->makePositiveCase();
+        $pending = sprintf('%d:%02d', intdiv((int) $case->candidate_seconds, 3600), intdiv((int) $case->candidate_seconds % 3600, 60));
+
+        $this->actingAs($this->admin)->withSession(['company_id' => $this->company->id])
+            ->get(route('workforce.hour-bank.index'))
+            ->assertOk()
+            ->assertSee('Pendientes de revisar')
+            ->assertSee($pending)
+            ->assertDontSee('Pagadas')
+            ->assertDontSee('Acumuladas');
+    }
+
+    public function test_recognize_credits_complementary_once_and_not_overtime(): void
+    {
+        app(LaborPolicyService::class)->publish(
+            $this->admin,
+            $this->company->id,
+            null,
+            null,
+            [
+                'hour_bank' => [
+                    'ordinary_full_time_weekly_hours' => 40,
+                    'eligible_classifications' => ['complementary', 'irregular_distribution'],
+                ],
+            ],
+            'Parcial: complementarias compensables. Extraordinarias fuera de la bolsa.',
+            CarbonImmutable::parse('2026-01-01', 'UTC'),
+        );
+        $case = $this->makePositiveCase();
+        $minutes = round(((int) $case->candidate_seconds) / 60, 2);
+
+        $this->actingAs($this->admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('workforce.hour-bank.recognize', $case), [
+                'classification' => 'complementary',
+                'authorized_minutes' => $minutes,
+                'reason' => 'Reconocimiento de complementarias',
+                'lock_version' => $case->lock_version,
+            ])
+            ->assertRedirect(route('workforce.hour-bank.show', $this->employee));
+
+        $bank = app(HourBankService::class)->balanceFor($this->company->id, $this->employee->id);
+        $this->assertGreaterThan(0, $bank['credited_seconds']);
+        $this->assertSame($bank['credited_seconds'], $bank['available_seconds']);
+        $credited = $bank['credited_seconds'];
+
+        $this->actingAs($this->admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('workforce.hour-bank.recognize', $case->fresh()), [
+                'classification' => 'complementary',
+                'authorized_minutes' => $minutes,
+                'reason' => 'Segundo intento',
+                'lock_version' => $case->fresh()->lock_version,
+            ])
+            ->assertSessionHasErrors();
+
+        $this->assertSame($credited, app(HourBankService::class)->balanceFor($this->company->id, $this->employee->id)['credited_seconds']);
+
+        $overtime = $this->makePositiveCase();
+        $beforeOvertime = app(HourBankService::class)->balanceFor($this->company->id, $this->employee->id)['credited_seconds'];
+        $this->actingAs($this->admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('workforce.hour-bank.recognize', $overtime), [
+                'classification' => 'overtime',
+                'authorized_minutes' => round(((int) $overtime->candidate_seconds) / 60, 2),
+                'reason' => 'Son extraordinarias',
+                'lock_version' => $overtime->lock_version,
+            ])
+            ->assertRedirect(route('workforce.hour-bank.show', $this->employee));
+
+        $this->assertSame($beforeOvertime, app(HourBankService::class)->balanceFor($this->company->id, $this->employee->id)['credited_seconds']);
+        $this->assertSame(AdditionalHourCaseStatus::AUTHORIZED, $overtime->fresh()->status);
     }
 
     private function makePositiveCase(): WorkforceAdditionalHourCase

@@ -62,6 +62,20 @@ final class LaborPolicyService
                 'detect_holiday' => false,
                 'compute_amounts' => false,
             ],
+            // 4.5.1 — bolsa de horas (sin auto-crédito)
+            'hour_bank' => [
+                'enabled' => true,
+                'auto_credit' => false,
+                'conversion_factor' => 1.0,
+                'allow_negative_available' => false,
+                'allow_credit_after_period_close' => true,
+                // Jornada ordinaria de referencia (art. 34 ET). Por debajo, el contrato es parcial.
+                'ordinary_full_time_weekly_hours' => 40,
+                'eligible_classifications' => [
+                    'complementary',
+                    'irregular_distribution',
+                ],
+            ],
         ];
     }
 
@@ -192,7 +206,9 @@ final class LaborPolicyService
                 $last->save();
             }
 
-            $rules = array_replace_recursive($this->defaults(), $this->normalizeRules($input));
+            $normalized = $this->normalizeRules($input);
+            $rules = array_replace_recursive($this->defaults(), $normalized);
+            $rules['hour_bank']['eligible_classifications'] = $normalized['hour_bank']['eligible_classifications'];
 
             $policy = WorkforceLaborPolicy::create([
                 'company_id' => $companyId,
@@ -300,6 +316,21 @@ final class LaborPolicyService
                 'detect_night' => (bool) data_get($input, 'bands.detect_night', false),
                 'detect_holiday' => (bool) data_get($input, 'bands.detect_holiday', false),
                 'compute_amounts' => false, // D10: nunca importes en 4.4.1
+            ],
+            'hour_bank' => [
+                'enabled' => (bool) data_get($input, 'hour_bank.enabled', true),
+                'auto_credit' => false, // nunca automático en 4.5.1
+                'conversion_factor' => max(0.0001, (float) data_get($input, 'hour_bank.conversion_factor', 1.0)),
+                'allow_negative_available' => false,
+                'allow_credit_after_period_close' => (bool) data_get($input, 'hour_bank.allow_credit_after_period_close', true),
+                'ordinary_full_time_weekly_hours' => max(1, (float) data_get($input, 'hour_bank.ordinary_full_time_weekly_hours', 40)),
+                'eligible_classifications' => array_values(array_filter(
+                    (array) data_get($input, 'hour_bank.eligible_classifications', [
+                        'complementary',
+                        'irregular_distribution',
+                    ]),
+                    fn ($v) => is_string($v) && $v !== '' && $v !== 'pending'
+                )),
             ],
         ];
     }

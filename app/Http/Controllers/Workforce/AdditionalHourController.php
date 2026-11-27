@@ -33,68 +33,19 @@ class AdditionalHourController extends Controller
         $this->middleware('permission:hr.workforce_additional_hours.authorize')->only(['decide']);
     }
 
-    public function index(Request $request): View
+    public function index(Request $request): RedirectResponse
     {
         $companyId = (int) ($this->currentCompanyId() ?? 0);
         abort_unless($companyId > 0, 403);
-
-        $monthInput = (string) $request->input('month', CarbonImmutable::now('Europe/Madrid')->format('Y-m'));
-        try {
-            $month = CarbonImmutable::createFromFormat('Y-m', $monthInput, 'Europe/Madrid')->startOfMonth();
-        } catch (\Throwable) {
-            $month = CarbonImmutable::now('Europe/Madrid')->startOfMonth();
-            $monthInput = $month->format('Y-m');
-        }
 
         $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
         if ($storeId) {
             $this->authorizeStoreAccess($storeId);
         }
 
-        $period = $this->balances->ensurePeriod($companyId, $month);
-        $user = $request->user();
-        $allowedStoreIds = collect($user->getAllowedStoreIds())->map(fn ($id) => (int) $id);
-        $isFullAccess = $user->isAdmin() || $user->isSuperAdmin() || $allowedStoreIds->isEmpty();
-
-        $cases = WorkforceAdditionalHourCase::query()
-            ->with(['employee:id,full_name', 'currentProposal', 'period'])
-            ->where('company_id', $companyId)
-            ->where('period_type', MonthlyLaborBalanceService::PERIOD_TYPE_CALENDAR_MONTH)
-            ->where('period_key', $month->format('Y-m'))
-            ->orderBy('employee_id')
-            ->get()
-            ->filter(function (WorkforceAdditionalHourCase $case) use ($storeId, $allowedStoreIds, $isFullAccess) {
-                $ids = collect($case->store_ids ?? [])->map(fn ($id) => (int) $id);
-                if ($storeId && ! $ids->contains($storeId) && $ids->isNotEmpty()) {
-                    return false;
-                }
-                if ($isFullAccess) {
-                    return true;
-                }
-                if ($ids->isEmpty()) {
-                    return true;
-                }
-
-                return $ids->every(fn ($id) => $allowedStoreIds->contains($id));
-            })
-            ->values();
-
-        $stores = Store::query()
-            ->where('company_id', $companyId)
-            ->orderBy('name')
-            ->get(['id', 'name']);
-
-        return view('workforce.admin.additional-hours.index', [
-            'month' => $month,
-            'monthInput' => $monthInput,
-            'period' => $period,
-            'cases' => $cases,
-            'stores' => $stores,
-            'storeId' => $storeId,
-            'storeNames' => $stores->pluck('name', 'id'),
-            'canReview' => $user->hasPermission('hr.workforce_additional_hours.review'),
-            'canAuthorize' => $user->hasPermission('hr.workforce_additional_hours.authorize'),
-        ]);
+        return redirect()->route('workforce.hour-bank.index', array_filter([
+            'store_id' => $storeId,
+        ], fn ($value) => $value !== null && $value !== ''));
     }
 
     public function show(Request $request, WorkforceAdditionalHourCase $case): View
@@ -166,10 +117,9 @@ class AdditionalHourController extends Controller
         }
 
         return redirect()
-            ->route('workforce.additional-hours.index', [
-                'month' => $data['month'],
+            ->route('workforce.hour-bank.index', array_filter([
                 'store_id' => $data['store_id'] ?? null,
-            ])
+            ], fn ($value) => $value !== null && $value !== ''))
             ->with('status', 'Se actualizaron '.count($balances).' detecciones de horas adicionales.');
     }
 

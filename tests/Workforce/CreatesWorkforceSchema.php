@@ -95,6 +95,9 @@ trait CreatesWorkforceSchema
             $table->string('position')->nullable();
             $table->unsignedBigInteger('job_position_id')->nullable();
             $table->decimal('hours', 5, 2)->nullable();
+            $table->decimal('gross_salary', 10, 2)->nullable();
+            $table->decimal('net_salary', 10, 2)->nullable();
+            $table->decimal('additional_hour_rate', 10, 2)->nullable();
             $table->date('start_date')->nullable();
             $table->date('end_date')->nullable();
             $table->unsignedInteger('sort_order')->default(0);
@@ -826,6 +829,10 @@ trait CreatesWorkforceSchema
             $table->unsignedInteger('proposed_seconds')->default(0);
             $table->unsignedInteger('authorized_seconds')->default(0);
             $table->string('classification', 40)->default('pending');
+            $table->boolean('compensation_eligible')->nullable();
+            $table->unsignedBigInteger('classified_by')->nullable();
+            $table->timestamp('classified_at')->nullable();
+            $table->text('classification_reason')->nullable();
             $table->text('reason');
             $table->unsignedBigInteger('decided_by');
             $table->timestamp('decided_at');
@@ -837,6 +844,131 @@ trait CreatesWorkforceSchema
             $table->json('snapshot')->nullable();
             $table->timestamps();
             $table->unique(['company_id', 'idempotency_key'], 'wf_add_hour_decisions_idempotency');
+        });
+
+        Schema::create('workforce_hour_bank_accounts', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
+            $table->string('currency_unit', 16)->default('seconds');
+            $table->string('status', 24)->default('open');
+            $table->unsignedInteger('lock_version')->default(1);
+            $table->timestamps();
+            $table->unique(['company_id', 'employee_id'], 'wf_hour_bank_accounts_unique');
+        });
+
+        Schema::create('workforce_hour_bank_movements', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
+            $table->unsignedBigInteger('account_id')->index();
+            $table->unsignedBigInteger('store_id')->nullable()->index();
+            $table->string('direction', 24);
+            $table->string('movement_type', 48);
+            $table->unsignedInteger('seconds');
+            $table->integer('available_delta_seconds')->default(0);
+            $table->integer('reserved_delta_seconds')->default(0);
+            $table->date('effective_on')->nullable();
+            $table->string('source_type', 120)->nullable();
+            $table->unsignedBigInteger('source_id')->nullable();
+            $table->string('source_fingerprint', 64)->nullable();
+            $table->string('idempotency_key', 120)->nullable();
+            $table->unsignedBigInteger('reservation_id')->nullable()->index();
+            $table->unsignedBigInteger('related_movement_id')->nullable()->index();
+            $table->unsignedBigInteger('labor_period_id')->nullable()->index();
+            $table->decimal('conversion_factor', 8, 4)->default(1);
+            $table->text('reason');
+            $table->unsignedBigInteger('actor_user_id')->nullable()->index();
+            $table->timestamp('recorded_at');
+            $table->json('snapshot')->nullable();
+            $table->timestamps();
+            $table->unique(['company_id', 'idempotency_key'], 'wf_hour_bank_movements_idempotency');
+        });
+
+        Schema::create('workforce_hour_bank_reservations', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
+            $table->unsignedBigInteger('account_id')->index();
+            $table->unsignedBigInteger('store_id')->nullable()->index();
+            $table->unsignedInteger('seconds');
+            $table->string('status', 24)->default('reserved');
+            $table->string('source', 32)->default('manual');
+            $table->date('planned_on')->nullable();
+            $table->date('week_start')->nullable()->index();
+            $table->unsignedBigInteger('schedule_absence_id')->nullable()->index();
+            $table->unsignedBigInteger('plan_version_id')->nullable()->index();
+            $table->uuid('publish_batch_id')->nullable()->index();
+            $table->unsignedBigInteger('reserve_movement_id')->nullable()->index();
+            $table->unsignedBigInteger('release_movement_id')->nullable()->index();
+            $table->unsignedBigInteger('consume_movement_id')->nullable()->index();
+            $table->unsignedInteger('lock_version')->default(1);
+            $table->text('reason')->nullable();
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->json('enjoyment_evidence')->nullable();
+            $table->json('proposal_snapshot')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('workforce_schedule_compensation_decisions', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
+            $table->unsignedBigInteger('store_id')->index();
+            $table->date('week_start');
+            $table->unsignedBigInteger('plan_version_id')->nullable()->index();
+            $table->string('decision', 24);
+            $table->unsignedInteger('proposed_seconds')->default(0);
+            $table->unsignedInteger('accepted_seconds')->default(0);
+            $table->string('proposal_status', 32)->nullable();
+            $table->json('ambiguity_reasons')->nullable();
+            $table->uuid('publish_batch_id')->nullable()->index();
+            $table->unsignedBigInteger('reservation_id')->nullable()->index();
+            $table->unsignedBigInteger('decided_by')->nullable();
+            $table->timestamp('decided_at')->nullable();
+            $table->json('snapshot')->nullable();
+            $table->timestamps();
+            $table->unique(
+                ['company_id', 'store_id', 'employee_id', 'week_start', 'publish_batch_id'],
+                'wf_sched_comp_decisions_unique'
+            );
+        });
+
+        Schema::create('workforce_hour_settlements', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
+            $table->unsignedBigInteger('store_id')->nullable()->index();
+            $table->unsignedInteger('seconds');
+            $table->decimal('hourly_rate', 10, 2);
+            $table->decimal('amount', 10, 2);
+            $table->string('payment_method', 16);
+            $table->date('paid_on');
+            $table->unsignedBigInteger('financial_entry_id')->nullable()->unique();
+            $table->unsignedBigInteger('cash_wallet_id')->nullable()->index();
+            $table->unsignedBigInteger('bank_account_id')->nullable()->index();
+            $table->string('idempotency_key', 80);
+            $table->string('request_hash', 64);
+            $table->text('notes')->nullable();
+            $table->unsignedBigInteger('actor_user_id')->nullable()->index();
+            $table->timestamps();
+            $table->unique(['company_id', 'idempotency_key'], 'wf_hour_settlements_idempotency');
+        });
+
+        Schema::create('workforce_hour_settlement_lines', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('settlement_id')->index();
+            $table->unsignedBigInteger('decision_id')->index();
+            $table->unsignedInteger('seconds');
+            $table->string('origin', 32);
+            $table->unsignedBigInteger('labor_period_id')->nullable()->index();
+            $table->string('period_key', 16)->nullable();
+            $table->timestamps();
         });
     }
 }

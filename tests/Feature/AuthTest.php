@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Company;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -57,7 +58,11 @@ class AuthTest extends TestCase
     public function test_authenticated_user_can_access_dashboard(): void
     {
         $role = Role::factory()->create(['key' => 'admin']);
-        $user = User::factory()->create(['role_id' => $role->id]);
+        $company = Company::create(['name' => 'Empresa de prueba']);
+        $user = User::factory()->create([
+            'role_id' => $role->id,
+            'company_id' => $company->id,
+        ]);
 
         $response = $this->actingAs($user)->get('/dashboard');
 

@@ -42,7 +42,8 @@ return new class extends Migration
             $table->foreignId('employee_id')->constrained('employees')->cascadeOnDelete();
             $table->unsignedBigInteger('case_id')->index();
             $table->unsignedBigInteger('labor_period_id')->nullable()->index();
-            $table->unsignedBigInteger('monthly_labor_balance_id')->nullable()->index();
+            $table->unsignedBigInteger('monthly_labor_balance_id')->nullable();
+            $table->index('monthly_labor_balance_id', 'wf_add_hour_proposals_balance');
             $table->unsignedInteger('balance_calculation_version')->nullable();
             $table->string('period_type', 32)->default('calendar_month');
             $table->string('period_key', 16);

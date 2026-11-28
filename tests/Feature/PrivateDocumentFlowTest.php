@@ -169,6 +169,11 @@ class PrivateDocumentFlowTest extends TestCase
         $this->actingAs($admin)->withSession(['company_id' => $company->id])
             ->get(route('invoices.serve', $invoice))
             ->assertOk()
+            ->assertHeader('content-type', 'application/pdf')
+            ->assertHeader('content-disposition', 'inline; filename="factura.pdf"')
+            ->assertHeader('x-frame-options', 'SAMEORIGIN')
+            ->assertHeader('content-security-policy', "frame-ancestors 'self'")
+            ->assertHeader('x-content-type-options', 'nosniff')
             ->assertSee('%PDF-1.4 factura', false);
 
         $orderBlade = file_get_contents(resource_path('views/orders/show.blade.php'));
@@ -176,6 +181,56 @@ class PrivateDocumentFlowTest extends TestCase
         $this->assertStringNotContainsString("disk('local')", $orderBlade);
         $this->assertStringNotContainsString("disk('local')", $cellBlade);
         $this->assertStringContainsString('invoices.serve', $orderBlade);
+    }
+
+    public function test_invoice_preview_stays_on_the_current_host_and_serves_the_pdf_inline(): void
+    {
+        [$company, $admin] = $this->companyWithAdmin();
+        $path = PrivateDocumentStorage::storeContents('invoices/2026', '%PDF-1.4 previa', 'pdf');
+        $invoice = Invoice::create([
+            'company_id' => $company->id,
+            'date' => '2026-11-01',
+            'invoice_number' => 'F-2',
+            'supplier_name' => 'Proveedor',
+            'total_amount' => 10,
+            'status' => 'pendiente',
+            'file_path' => $path,
+            'created_by' => $admin->id,
+        ]);
+
+        $this->get(route('invoices.serve', $invoice))->assertRedirect(route('login'));
+
+        $serve = $this->actingAs($admin)->withSession(['company_id' => $company->id])
+            ->get(route('invoices.serve', $invoice));
+        $serve->assertOk();
+        $this->assertFalse($serve->isRedirection());
+        $serve->assertHeader('content-type', 'application/pdf');
+        $serve->assertHeader('content-disposition', 'inline; filename="factura.pdf"');
+        $serve->assertHeader('x-frame-options', 'SAMEORIGIN');
+        $serve->assertHeader('content-security-policy', "frame-ancestors 'self'");
+        $serve->assertSee('%PDF-1.4 previa', false);
+
+        $download = $this->actingAs($admin)->withSession(['company_id' => $company->id])
+            ->get(route('invoices.download', $invoice));
+        $download->assertOk();
+        $download->assertHeader('content-disposition', 'attachment; filename="factura.pdf"');
+        $download->assertHeaderMissing('content-security-policy');
+        $download->assertHeaderMissing('x-frame-options');
+
+        $page = $this->actingAs($admin)->withSession(['company_id' => $company->id])
+            ->get('http://www.fintrax.es/invoices/'.$invoice->id);
+        $page->assertOk();
+        $page->assertSee('data-invoice-serve="/invoices/'.$invoice->id.'/serve"', false);
+        $page->assertSee('data-invoice-download="/invoices/'.$invoice->id.'/download"', false);
+        $page->assertSee('function invoiceSameOriginUrl', false);
+        $page->assertDontSee('www.fintrax.es/invoices/'.$invoice->id.'/serve', false);
+        $page->assertDontSee('https://fintrax.es/invoices/'.$invoice->id.'/serve', false);
+
+        $this->actingAs($admin)->withSession(['company_id' => $company->id])
+            ->get('http://fintrax.es/invoices/'.$invoice->id.'/preview')
+            ->assertOk()
+            ->assertSee('src="/invoices/'.$invoice->id.'/serve"', false)
+            ->assertDontSee('www.fintrax.es', false);
     }
 
     public function test_replacing_an_invoice_keeps_the_previous_file_when_another_record_uses_it(): void
@@ -286,6 +341,14 @@ class PrivateDocumentFlowTest extends TestCase
 
         $this->actingAs($otherAdmin)->withSession(['company_id' => $other->id])
             ->get(route('invoices.download', $invoice))
+            ->assertNotFound();
+
+        $this->actingAs($otherAdmin)->withSession(['company_id' => $other->id])
+            ->get(route('invoices.serve', $invoice))
+            ->assertNotFound();
+
+        $this->actingAs($otherAdmin)->withSession(['company_id' => $other->id])
+            ->get(route('invoices.preview', $invoice))
             ->assertNotFound();
 
         $this->actingAs($otherReader)->withSession(['company_id' => $other->id])

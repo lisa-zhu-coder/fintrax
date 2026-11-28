@@ -1210,9 +1210,23 @@
             
             let currentInvoiceId = null;
             let currentInvoiceDownloadUrl = null;
+
+            function invoiceSameOriginUrl(url) {
+                if (!url) {
+                    return '';
+                }
+                try {
+                    const parsed = new URL(url, window.location.href);
+                    return parsed.pathname + parsed.search;
+                } catch (error) {
+                    return url;
+                }
+            }
             
             // Función para abrir el modal
             window.openInvoicePreview = function(invoiceId, invoiceTitle, invoiceSubtitle, serveUrl, downloadUrl, mimeType) {
+                serveUrl = invoiceSameOriginUrl(serveUrl);
+                downloadUrl = invoiceSameOriginUrl(downloadUrl);
                 currentInvoiceId = invoiceId;
                 currentInvoiceDownloadUrl = downloadUrl;
                 
@@ -1290,8 +1304,8 @@
                     const invoiceId = link.getAttribute('data-invoice-id');
                     const invoiceTitle = link.getAttribute('data-invoice-title') || 'Previsualizar Factura';
                     const invoiceSubtitle = link.getAttribute('data-invoice-subtitle') || '';
-                    const serveUrl = link.getAttribute('data-invoice-serve') || link.getAttribute('href').replace('/preview', '/serve');
-                    const downloadUrl = link.getAttribute('data-invoice-download') || link.getAttribute('href').replace('/preview', '/download');
+                    const serveUrl = invoiceSameOriginUrl(link.getAttribute('data-invoice-serve') || link.getAttribute('href').replace('/preview', '/serve'));
+                    const downloadUrl = invoiceSameOriginUrl(link.getAttribute('data-invoice-download') || link.getAttribute('href').replace('/preview', '/download'));
                     const mimeType = link.getAttribute('data-invoice-mime') || '';
                     
                     window.openInvoicePreview(invoiceId, invoiceTitle, invoiceSubtitle, serveUrl, downloadUrl, mimeType);

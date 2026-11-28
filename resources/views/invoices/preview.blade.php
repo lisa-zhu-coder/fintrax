@@ -22,11 +22,11 @@
         <div class="flex flex-col items-center justify-center min-h-[600px]">
             @if(str_starts_with($mimeType, 'image/'))
                 {{-- Mostrar imagen --}}
-                <img src="{{ route('invoices.serve', $invoice->id) }}" alt="Factura" class="max-w-full max-h-[80vh] object-contain rounded-lg shadow-lg">
+                <img src="{{ route('invoices.serve', $invoice->id, false) }}" alt="Factura" class="max-w-full max-h-[80vh] object-contain rounded-lg shadow-lg">
             @elseif($mimeType === 'application/pdf')
                 {{-- Mostrar PDF --}}
                 <iframe 
-                    src="{{ route('invoices.serve', $invoice->id) }}" 
+                    src="{{ route('invoices.serve', $invoice->id, false) }}" 
                     class="w-full h-[80vh] border-0 rounded-lg shadow-lg"
                     frameborder="0"
                     title="Vista previa de factura PDF">
@@ -40,7 +40,7 @@
                     <h3 class="mt-2 text-sm font-semibold text-slate-900">Tipo de archivo no soportado para previsualización</h3>
                     <p class="mt-1 text-sm text-slate-500">Tipo MIME: {{ $mimeType }}</p>
                     <div class="mt-6">
-                        <a href="{{ route('invoices.download', $invoice->id) }}" class="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-700">
+                        <a href="{{ route('invoices.download', $invoice->id, false) }}" class="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-700">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                             </svg>

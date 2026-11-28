@@ -99,8 +99,8 @@
                        data-invoice-id="{{ $invoice->id }}"
                        data-invoice-title="Previsualizar Factura"
                        data-invoice-subtitle="{{ $invoice->supplier_name ?: 'Sin proveedor' }} - {{ $invoice->invoice_number ?: 'Sin número' }}"
-                       data-invoice-serve="{{ route('invoices.serve', $invoice->id) }}"
-                       data-invoice-download="{{ route('invoices.download', $invoice->id) }}"
+                       data-invoice-serve="{{ route('invoices.serve', $invoice->id, false) }}"
+                       data-invoice-download="{{ route('invoices.download', $invoice->id, false) }}"
                        data-invoice-mime="{{ $mimeType }}"
                        class="inline-flex items-center gap-2 text-sm text-brand-600 hover:text-brand-700">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">

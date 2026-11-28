@@ -414,6 +414,11 @@ class InvoiceController extends Controller
             'Content-Type' => PrivateDocumentStorage::mimeType((string) $invoice->file_path),
             'Content-Disposition' => 'inline; filename="factura.'.$extension.'"',
             'X-Content-Type-Options' => 'nosniff',
+            // El borde de Laravel Cloud añade X-Frame-Options: DENY a todas las respuestas.
+            // frame-ancestors 'self' permite el modal del mismo origen y el navegador ignora DENY.
+            'X-Frame-Options' => 'SAMEORIGIN',
+            'Content-Security-Policy' => "frame-ancestors 'self'",
+            'Cache-Control' => 'private, no-store',
         ]);
     }
 

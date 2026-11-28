@@ -275,6 +275,63 @@ class PrivateDocumentFlowTest extends TestCase
         Storage::disk('local')->assertMissing($first->file_path);
     }
 
+    public function test_removing_an_invoice_file_clears_the_path_and_keeps_a_shared_object(): void
+    {
+        [$company, $admin] = $this->companyWithAdmin();
+        $path = PrivateDocumentStorage::storeContents('invoices/2026', '%PDF-1.4 compartida', 'pdf');
+        $first = Invoice::create([
+            'company_id' => $company->id,
+            'date' => '2026-11-01',
+            'supplier_name' => 'Uno',
+            'total_amount' => 10,
+            'status' => 'pendiente',
+            'file_path' => $path,
+            'created_by' => $admin->id,
+        ]);
+        $second = Invoice::create([
+            'company_id' => $company->id,
+            'date' => '2026-11-02',
+            'supplier_name' => 'Dos',
+            'total_amount' => 20,
+            'status' => 'pendiente',
+            'file_path' => $path,
+            'created_by' => $admin->id,
+        ]);
+
+        $this->actingAs($admin)->withSession(['company_id' => $company->id])
+            ->get(route('invoices.edit', $first))
+            ->assertOk()
+            ->assertSee('Eliminar documento', false)
+            ->assertSee('name="remove_file"', false);
+
+        $this->actingAs($admin)->withSession(['company_id' => $company->id])
+            ->put(route('invoices.update', $first), [
+                'date' => '2026-11-01',
+                'supplier_name' => 'Uno',
+                'total_amount' => 10,
+                'status' => 'pendiente',
+                'remove_file' => '1',
+            ])->assertRedirect();
+
+        $first->refresh();
+        $second->refresh();
+        $this->assertNull($first->file_path);
+        $this->assertSame($path, $second->file_path);
+        Storage::disk('private')->assertExists($path);
+
+        $this->actingAs($admin)->withSession(['company_id' => $company->id])
+            ->put(route('invoices.update', $second), [
+                'date' => '2026-11-02',
+                'supplier_name' => 'Dos',
+                'total_amount' => 20,
+                'status' => 'pendiente',
+                'remove_file' => '1',
+            ])->assertRedirect();
+
+        $this->assertNull($second->fresh()->file_path);
+        Storage::disk('private')->assertMissing($path);
+    }
+
     public function test_failed_invoice_upload_does_not_create_a_row_or_write_the_local_disk(): void
     {
         [$company, $admin] = $this->companyWithAdmin();

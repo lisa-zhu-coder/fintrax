@@ -162,6 +162,8 @@ trait UsesPublishedSchema
             $table->id();
             $table->unsignedBigInteger('company_id')->nullable();
             $table->unsignedBigInteger('invoice_id')->nullable();
+            $table->unsignedBigInteger('store_id')->nullable();
+            $table->date('date')->nullable();
             $table->string('type')->nullable();
             $table->timestamps();
             $table->softDeletes();

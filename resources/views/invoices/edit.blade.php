@@ -117,11 +117,12 @@
                                    data-invoice-download="{{ route('invoices.download', $invoice->id, false) }}"
                                    data-invoice-mime="{{ $mimeType }}"
                                    class="text-xs text-brand-600 hover:text-brand-700">Ver</a>
+                                <button type="submit" name="remove_file" value="1" class="text-xs font-semibold text-rose-700 hover:text-rose-800">Eliminar documento</button>
                         </div>
                     </div>
                 @endif
                 <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" class="mt-1 w-full rounded-xl border {{ $errors->has('file') ? 'border-rose-400' : 'border-slate-200' }} bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                <p class="mt-1 text-xs text-slate-500">Formatos permitidos: PDF, JPG, PNG (máx. 10MB). Dejar vacío para mantener el archivo actual.</p>
+                <p class="mt-1 text-xs text-slate-500">Formatos permitidos: PDF, JPG, PNG (máx. 10MB). Dejar vacío para mantener el archivo actual. Si eliges un archivo nuevo, se sustituye.</p>
                 @error('file')
                     <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
                 @enderror

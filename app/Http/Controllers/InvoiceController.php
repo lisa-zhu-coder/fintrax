@@ -299,6 +299,7 @@ class InvoiceController extends Controller
             'supplier_name' => 'required|string|max:255',
             'details' => 'nullable|string',
             'file' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240', // 10MB máximo
+            'remove_file' => 'nullable|boolean',
             'payment_method' => 'nullable|in:cash,card',
             'status' => 'required|in:pendiente,pagada',
             'expense_id' => 'nullable|exists:financial_entries,id',
@@ -312,6 +313,9 @@ class InvoiceController extends Controller
             }
         }
 
+        $removeFile = $request->boolean('remove_file');
+        unset($validated['remove_file']);
+
         $previousPath = $invoice->file_path;
         $newPath = null;
         try {
@@ -319,12 +323,14 @@ class InvoiceController extends Controller
                 $year = Carbon::parse($validated['date'])->format('Y');
                 $newPath = $this->persistUploadedInvoice($request->file('file'), $year);
                 $validated['file_path'] = $newPath;
+            } elseif ($removeFile) {
+                $validated['file_path'] = null;
             } else {
                 $validated['file_path'] = $invoice->file_path;
             }
 
             $invoice->update($validated);
-            if (is_string($newPath) && is_string($previousPath) && $previousPath !== '' && $previousPath !== $newPath) {
+            if (is_string($previousPath) && $previousPath !== '' && $invoice->file_path !== $previousPath) {
                 PrivateDocumentStorage::deleteIfUnreferenced($previousPath);
             }
 

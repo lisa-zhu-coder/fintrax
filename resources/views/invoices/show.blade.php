@@ -89,9 +89,7 @@
 
             @if($invoice->file_path)
             @php
-                $mimeType = \Illuminate\Support\Facades\Storage::disk('local')->exists($invoice->file_path) 
-                    ? \Illuminate\Support\Facades\Storage::disk('local')->mimeType($invoice->file_path) 
-                    : 'application/octet-stream';
+                $mimeType = \App\Support\PrivateDocumentStorage::mimeType((string) $invoice->file_path);
             @endphp
             <div class="md:col-span-2">
                 <span class="text-xs font-semibold text-slate-500">Archivo</span>

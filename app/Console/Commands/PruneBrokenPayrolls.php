@@ -3,8 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Models\Payroll;
+use App\Support\PrivateDocumentStorage;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Storage;
 
 class PruneBrokenPayrolls extends Command
 {
@@ -16,14 +16,13 @@ class PruneBrokenPayrolls extends Command
 
     public function handle(): int
     {
-        $disk = Storage::disk('local');
         $dryRun = (bool) $this->option('dry-run');
         $force = (bool) $this->option('force');
 
         $brokenIds = [];
-        Payroll::withTrashed()->orderBy('id')->chunk(200, function ($payrolls) use ($disk, &$brokenIds) {
+        Payroll::withTrashed()->orderBy('id')->chunk(200, function ($payrolls) use (&$brokenIds) {
             foreach ($payrolls as $payroll) {
-                $hasFile = $payroll->file_path && $disk->exists($payroll->file_path);
+                $hasFile = $payroll->file_path && PrivateDocumentStorage::exists($payroll->file_path);
                 $hasBase64 = ! empty($payroll->base64_content);
 
                 if (! $hasFile && ! $hasBase64) {
@@ -56,12 +55,13 @@ class PruneBrokenPayrolls extends Command
         }
 
         $deleted = 0;
-        Payroll::withTrashed()->whereIn('id', $brokenIds)->chunk(200, function ($payrolls) use ($disk, &$deleted) {
+        Payroll::withTrashed()->whereIn('id', $brokenIds)->chunk(200, function ($payrolls) use (&$deleted) {
             foreach ($payrolls as $payroll) {
-                if ($payroll->file_path && $disk->exists($payroll->file_path)) {
-                    $disk->delete($payroll->file_path);
-                }
+                $storedPath = $payroll->file_path;
                 $payroll->forceDelete();
+                if (is_string($storedPath) && $storedPath !== '') {
+                    PrivateDocumentStorage::deleteIfUnreferenced($storedPath);
+                }
                 $deleted++;
             }
         });

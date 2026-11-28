@@ -10,6 +10,8 @@ use App\Models\JobPosition;
 use App\Models\Role;
 use App\Models\Store;
 use App\Models\User;
+use App\Support\PrivateDocumentStorage;
+use App\Support\PrivateDocumentStorageException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -653,20 +655,23 @@ class EmployeeController extends Controller
             $employee->saveQuietly();
         }
 
-        // Borrar ficheros locales (documentos + nóminas) antes del forceDelete.
+        $paths = [];
         foreach ($employee->documents()->get() as $doc) {
-            if ($doc->file_path && Storage::disk('local')->exists($doc->file_path)) {
-                Storage::disk('local')->delete($doc->file_path);
+            if (is_string($doc->file_path) && $doc->file_path !== '') {
+                $paths[] = $doc->file_path;
             }
         }
-
-        foreach ($employee->payrolls()->get() as $payroll) {
-            if ($payroll->file_path && Storage::disk('local')->exists($payroll->file_path)) {
-                Storage::disk('local')->delete($payroll->file_path);
+        foreach ($employee->payrolls()->withTrashed()->get() as $payroll) {
+            if (is_string($payroll->file_path) && $payroll->file_path !== '') {
+                $paths[] = $payroll->file_path;
             }
         }
 
         $employee->forceDelete();
+
+        foreach (array_unique($paths) as $path) {
+            PrivateDocumentStorage::deleteIfUnreferenced($path);
+        }
 
         return redirect()->route('employees.index', ['archived' => 1])->with('success', 'Empleado eliminado definitivamente.');
     }
@@ -687,16 +692,30 @@ class EmployeeController extends Controller
             'file' => 'required|file|mimes:pdf|max:20480',
         ]);
         $file = $request->file('file');
-        $dir = 'employee_documents/'.$employee->id;
-        $filename = time().'_'.preg_replace('/[^a-zA-Z0-9._-]/', '', $file->getClientOriginalName());
-        $path = $file->storeAs($dir, $filename, 'local');
-        $employee->documents()->create([
-            'type' => $validated['type'],
-            'title' => $validated['title'],
-            'document_date' => $validated['document_date'],
-            'file_path' => $path,
-            'uploaded_by' => $user->id,
-        ]);
+        $bytes = file_get_contents($file->getRealPath());
+        try {
+            $path = PrivateDocumentStorage::storeContents(
+                'employee_documents/'.$employee->id,
+                is_string($bytes) ? $bytes : '',
+                'pdf'
+            );
+            $employee->documents()->create([
+                'type' => $validated['type'],
+                'title' => $validated['title'],
+                'document_date' => $validated['document_date'],
+                'file_path' => $path,
+                'uploaded_by' => $user->id,
+            ]);
+        } catch (PrivateDocumentStorageException $e) {
+            return back()->withInput()->with('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            if (isset($path)) {
+                PrivateDocumentStorage::deleteIfUnreferenced($path);
+            }
+            report($e);
+
+            return back()->withInput()->with('error', 'No se ha podido guardar el documento.');
+        }
 
         return redirect()->route('employees.show', $employee)->with('success', 'Documento subido correctamente.');
     }
@@ -727,18 +746,37 @@ class EmployeeController extends Controller
             'document_date' => $validated['document_date'],
         ];
 
+        $previousPath = $document->file_path;
+        $newPath = null;
         if ($request->hasFile('file')) {
             $file = $request->file('file');
-            $dir = 'employee_documents/'.$employee->id;
-            $filename = time().'_'.preg_replace('/[^a-zA-Z0-9._-]/', '', $file->getClientOriginalName());
-            $path = $file->storeAs($dir, $filename, 'local');
-            if ($document->file_path && Storage::disk('local')->exists($document->file_path)) {
-                Storage::disk('local')->delete($document->file_path);
+            $bytes = file_get_contents($file->getRealPath());
+            try {
+                $newPath = PrivateDocumentStorage::storeContents(
+                    'employee_documents/'.$employee->id,
+                    is_string($bytes) ? $bytes : '',
+                    'pdf'
+                );
+            } catch (PrivateDocumentStorageException $e) {
+                return back()->withInput()->with('error', $e->getMessage());
             }
-            $data['file_path'] = $path;
+            $data['file_path'] = $newPath;
         }
 
-        $document->update($data);
+        try {
+            $document->update($data);
+        } catch (\Throwable $e) {
+            if (is_string($newPath)) {
+                PrivateDocumentStorage::deleteIfUnreferenced($newPath);
+            }
+            report($e);
+
+            return back()->withInput()->with('error', 'No se ha podido guardar el documento.');
+        }
+
+        if (is_string($newPath) && is_string($previousPath) && $previousPath !== '' && $previousPath !== $newPath) {
+            PrivateDocumentStorage::deleteIfUnreferenced($previousPath);
+        }
 
         return redirect()->route('employees.show', $employee)->with('success', 'Documento actualizado correctamente.');
     }
@@ -755,8 +793,11 @@ class EmployeeController extends Controller
                 abort(403, 'No tienes acceso a este empleado.');
             }
         }
-        Storage::disk('local')->delete($document->file_path);
+        $storedPath = $document->file_path;
         $document->delete();
+        if (is_string($storedPath) && $storedPath !== '') {
+            PrivateDocumentStorage::deleteIfUnreferenced($storedPath);
+        }
 
         return redirect()->route('employees.show', $employee)->with('success', 'Documento eliminado.');
     }
@@ -776,15 +817,24 @@ class EmployeeController extends Controller
                 abort(403, 'No tienes acceso a este empleado.');
             }
         }
-        if (! Storage::disk('local')->exists($document->file_path)) {
+        $pdf = $document->file_path ? PrivateDocumentStorage::get($document->file_path) : null;
+        if (! is_string($pdf) || ! str_starts_with($pdf, '%PDF')) {
             abort(404, 'Archivo no encontrado.');
         }
 
-        return Storage::disk('local')->download(
-            $document->file_path,
-            $document->title.'.pdf',
-            ['Content-Type' => 'application/pdf']
-        );
+        $fileName = trim(str_replace(['/', '\\'], '', (string) $document->title));
+        if ($fileName === '') {
+            $fileName = 'documento';
+        }
+        if (! str_ends_with(strtolower($fileName), '.pdf')) {
+            $fileName .= '.pdf';
+        }
+
+        return response($pdf, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="'.$fileName.'"',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public function uploadPayroll(Request $request, Employee $employee)

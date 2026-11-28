@@ -67,7 +67,7 @@
         <div class="flex items-center justify-center gap-1">
             @php $invoice = $order->invoice(); @endphp
             @if($invoice)
-                @php $mimeType = \Illuminate\Support\Facades\Storage::disk('local')->exists($invoice->file_path) ? \Illuminate\Support\Facades\Storage::disk('local')->mimeType($invoice->file_path) : 'application/octet-stream'; @endphp
+                @php $mimeType = \App\Support\PrivateDocumentStorage::mimeType((string) ($invoice->file_path ?? '')); @endphp
                 <a href="#" data-invoice-preview data-invoice-id="{{ $invoice->id }}"
                    data-invoice-title="Previsualizar Factura"
                    data-invoice-subtitle="{{ $invoice->supplier_name ?: 'Sin proveedor' }} - {{ $invoice->invoice_number ?: 'Sin número' }}"

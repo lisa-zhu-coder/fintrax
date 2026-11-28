@@ -6,6 +6,8 @@ use App\Models\Company;
 use App\Models\EmailTemplate;
 use App\Models\Employee;
 use App\Models\Payroll;
+use App\Support\PrivateDocumentStorage;
+use App\Support\PrivateDocumentStorageException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -97,10 +99,11 @@ class PayrollController extends Controller
                 if (!$payroll->employee || $payroll->employee->company_id != $companyId) {
                     continue;
                 }
-                if ($payroll->file_path && Storage::disk('local')->exists($payroll->file_path)) {
-                    Storage::disk('local')->delete($payroll->file_path);
-                }
+                $storedPath = $payroll->file_path;
                 $payroll->forceDelete();
+                if (is_string($storedPath) && $storedPath !== '') {
+                    PrivateDocumentStorage::deleteIfUnreferenced($storedPath);
+                }
             }
         }
         $request->session()->forget('pending_payroll_ids');
@@ -236,29 +239,35 @@ class PayrollController extends Controller
                     $errors[] = 'Archivo temporal no encontrado (fila ' . ($index + 1) . ').';
                     continue;
                 }
-                $dir = 'payrolls/' . $employee->id;
-                $finalPath = $dir . '/' . $customFileName;
-                Storage::disk('local')->makeDirectory($dir);
-                if (! $this->persistPayrollPdfFromTemp($tempPath, $finalPath)) {
+                $finalPath = $this->persistPayrollPdfFromTemp($tempPath, (int) $employee->id);
+                if ($finalPath === null) {
                     $errors[] = 'No se pudo guardar el PDF en el servidor (fila ' . ($index + 1) . ').';
                     continue;
                 }
-                $pdfBinary = Storage::disk('local')->get($finalPath) ?: '';
+                $pdfBinary = PrivateDocumentStorage::get($finalPath) ?: '';
                 if ($pdfBinary === '') {
+                    PrivateDocumentStorage::deleteIfUnreferenced($finalPath);
                     $errors[] = 'El PDF quedó vacío tras guardarlo (fila ' . ($index + 1) . ').';
                     continue;
                 }
                 $date = isset($item['date']) ? \Carbon\Carbon::parse($item['date']) : now();
-                $payroll = $employee->payrolls()->create([
-                    'file_name' => $customFileName,
-                    'date' => $date,
-                    'month' => $item['month'],
-                    'year' => $item['year'],
-                    'file_path' => $finalPath,
-                    // El PDF ya está en disco; no duplicar en BD (evita error 1406 por TEXT/LONGTEXT).
-                    'base64_content' => null,
-                    'matched_by' => 'manual',
-                ]);
+                try {
+                    $payroll = $employee->payrolls()->create([
+                        'file_name' => $customFileName,
+                        'date' => $date,
+                        'month' => $item['month'],
+                        'year' => $item['year'],
+                        'file_path' => $finalPath,
+                        // El PDF ya está en disco; no duplicar en BD (evita error 1406 por TEXT/LONGTEXT).
+                        'base64_content' => null,
+                        'matched_by' => 'manual',
+                    ]);
+                } catch (\Throwable $e) {
+                    PrivateDocumentStorage::deleteIfUnreferenced($finalPath);
+                    report($e);
+                    $errors[] = 'No se pudo guardar el PDF en el servidor (fila ' . ($index + 1) . ').';
+                    continue;
+                }
                 $payrollsByIndex[$index] = $payroll;
                 $saved++;
             }
@@ -349,27 +358,25 @@ class PayrollController extends Controller
         return $fileName;
     }
 
-    private function persistPayrollPdfFromTemp(string $tempPath, string $finalPath): bool
+    private function persistPayrollPdfFromTemp(string $tempPath, int $employeeId): ?string
     {
-        $disk = Storage::disk('local');
-        if ($disk->exists($finalPath)) {
-            $disk->delete($finalPath);
+        $relative = str_replace('\\', '/', $tempPath);
+        if (! str_starts_with($relative, 'temp_payrolls/')) {
+            return null;
         }
-        if ($disk->move($tempPath, $finalPath)) {
-            return $disk->exists($finalPath);
+        $local = Storage::disk('local');
+        $contents = $local->get($tempPath);
+        if (! is_string($contents) || ! str_starts_with($contents, '%PDF')) {
+            return null;
         }
+        try {
+            $stored = PrivateDocumentStorage::storeContents('payrolls/'.$employeeId, $contents, 'pdf');
+        } catch (PrivateDocumentStorageException) {
+            return null;
+        }
+        $local->delete($tempPath);
 
-        $contents = $disk->get($tempPath);
-        if ($contents === null || $contents === '') {
-            return false;
-        }
-
-        $saved = $disk->put($finalPath, $contents);
-        if ($saved) {
-            $disk->delete($tempPath);
-        }
-
-        return $saved && $disk->exists($finalPath);
+        return $stored;
     }
 
     private function sendPayrollEmail(Payroll $payroll, string $to, string $subject, string $body): void
@@ -383,10 +390,14 @@ class PayrollController extends Controller
         $fromAddress = $company->rrhh_mail_from_address ?? config('mail.from.address');
         $fromName = $company->rrhh_mail_from_name ?? config('mail.from.name');
         $mailer = $this->configurePayrollMailer($company);
-        $path = null;
-        if ($payroll->file_path && Storage::disk('local')->exists($payroll->file_path)) {
-            $path = Storage::disk('local')->path($payroll->file_path);
-        } elseif (!empty($payroll->base64_content)) {
+        $binary = $payroll->file_path ? PrivateDocumentStorage::get($payroll->file_path) : null;
+        $path = $payroll->file_path ? PrivateDocumentStorage::localPath($payroll->file_path) : null;
+        if ($path === null && is_string($binary) && str_starts_with($binary, '%PDF')) {
+            $tmp = tempnam(sys_get_temp_dir(), 'payroll_');
+            if ($tmp && file_put_contents($tmp, $binary) !== false) {
+                $path = $tmp;
+            }
+        } elseif ($path === null && ! empty($payroll->base64_content)) {
             $decoded = base64_decode($payroll->base64_content, true);
             if ($decoded !== false) {
                 $tmp = tempnam(sys_get_temp_dir(), 'payroll_');
@@ -451,17 +462,12 @@ class PayrollController extends Controller
         if ($payroll->sent_at) {
             return response()->json(['success' => false, 'message' => 'No se puede cambiar el empleado de una nómina ya enviada.'], 422);
         }
-        $payroll->update(['employee_id' => $newEmployee->id]);
-        $date = $payroll->date ?? now();
         $monthName = $this->spanishMonth($payroll->month);
         $newFileName = "Nomina {$newEmployee->full_name} {$monthName} {$payroll->year}.pdf";
-        if ($payroll->file_path && Storage::disk('local')->exists($payroll->file_path)) {
-            $newPath = 'payrolls/' . $newEmployee->id . '/' . $newFileName;
-            Storage::disk('local')->move($payroll->file_path, $newPath);
-            $payroll->update(['file_path' => $newPath, 'file_name' => $newFileName]);
-        } else {
-            $payroll->update(['file_name' => $newFileName]);
-        }
+        $payroll->update([
+            'employee_id' => $newEmployee->id,
+            'file_name' => $newFileName,
+        ]);
         return response()->json(['success' => true, 'email' => $newEmployee->email, 'file_name' => $newFileName]);
     }
 
@@ -477,23 +483,7 @@ class PayrollController extends Controller
         ]);
 
         $newFileName = $this->sanitizePayrollStorageFileName((string) $request->input('file_name'));
-
-        if ($payroll->file_path && Storage::disk('local')->exists($payroll->file_path)) {
-            $dir = 'payrolls/' . $payroll->employee_id;
-            $newPath = $dir . '/' . $newFileName;
-            if ($newPath !== $payroll->file_path) {
-                Storage::disk('local')->makeDirectory($dir);
-                if (Storage::disk('local')->exists($newPath)) {
-                    Storage::disk('local')->delete($newPath);
-                }
-                Storage::disk('local')->move($payroll->file_path, $newPath);
-                $payroll->update(['file_path' => $newPath, 'file_name' => $newFileName]);
-            } else {
-                $payroll->update(['file_name' => $newFileName]);
-            }
-        } else {
-            $payroll->update(['file_name' => $newFileName]);
-        }
+        $payroll->update(['file_name' => $newFileName]);
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json(['success' => true, 'file_name' => $newFileName]);
@@ -508,10 +498,11 @@ class PayrollController extends Controller
         if (!$payroll->employee || $payroll->employee->company_id != $companyId) {
             abort(404);
         }
-        if ($payroll->file_path && Storage::disk('local')->exists($payroll->file_path)) {
-            Storage::disk('local')->delete($payroll->file_path);
-        }
+        $storedPath = $payroll->file_path;
         $payroll->forceDelete();
+        if (is_string($storedPath) && $storedPath !== '') {
+            PrivateDocumentStorage::deleteIfUnreferenced($storedPath);
+        }
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json(['success' => true]);
         }
@@ -527,40 +518,22 @@ class PayrollController extends Controller
 
         $this->authorizePayrollView($payroll);
 
-        $absolutePath = $this->locatePayrollPdfPath($payroll);
-        $pdfContent = $absolutePath ? '' : $this->resolvePayrollPdfContent($payroll);
-        if ($absolutePath === null && $pdfContent === '') {
+        $pdfContent = $this->resolvePayrollPdfContent($payroll);
+        if (! str_starts_with($pdfContent, '%PDF')) {
             return response('No se encontró el archivo PDF de esta nómina. Elimínala y vuelve a subirla.', 404);
         }
 
-        if ($pdfContent !== '') {
-            $this->ensurePayrollFileOnDisk($payroll, $pdfContent);
-            if ($payroll->file_path) {
-                $rewritten = $this->absolutePathIfReadable($payroll->file_path);
-                if ($rewritten !== null) {
-                    $absolutePath = $rewritten;
-                    $pdfContent = '';
-                }
-            }
-        }
-
         $fileName = $this->dispositionFileName($payroll->file_name ?: 'nomina.pdf');
-        $headers = [
+
+        return response($pdfContent, 200, [
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => HeaderUtils::makeDisposition(
                 HeaderUtils::DISPOSITION_INLINE,
                 $fileName,
                 $this->asciiFallbackFileName($fileName)
             ),
-            'X-Content-Type-Options' => 'nosniff',
-        ];
-
-        if ($absolutePath !== null) {
-            return response()->file($absolutePath, $headers);
-        }
-
-        return response($pdfContent, 200, $headers + [
             'Content-Length' => (string) strlen($pdfContent),
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
@@ -747,19 +720,7 @@ class PayrollController extends Controller
 
     private function rememberPayrollPath(Payroll $payroll, string $absolutePath): void
     {
-        $normalized = str_replace('\\', '/', $absolutePath);
-        foreach ($this->payrollStorageRoots() as $root) {
-            $prefix = rtrim(str_replace('\\', '/', $root), '/').'/';
-            if (! str_starts_with($normalized, $prefix)) {
-                continue;
-            }
-            $relative = substr($normalized, strlen($prefix));
-            if ($relative !== '' && $relative !== $payroll->file_path) {
-                $payroll->update(['file_path' => $relative]);
-            }
-
-            return;
-        }
+        // Abrir una nómina no reescribe file_path. Los registros históricos se conservan.
     }
 
     private function payrollNameKey(?string $name): string
@@ -774,6 +735,11 @@ class PayrollController extends Controller
 
     private function resolvePayrollPdfContent(Payroll $payroll): string
     {
+        $storedFile = $payroll->file_path ? PrivateDocumentStorage::get($payroll->file_path) : null;
+        if (is_string($storedFile) && str_starts_with($storedFile, '%PDF')) {
+            return $storedFile;
+        }
+
         $absolute = $this->locatePayrollPdfPath($payroll);
         if ($absolute !== null) {
             $content = file_get_contents($absolute);
@@ -813,19 +779,6 @@ class PayrollController extends Controller
 
     private function ensurePayrollFileOnDisk(Payroll $payroll, string $pdfContent): void
     {
-        if (! $payroll->employee_id || $pdfContent === '') {
-            return;
-        }
-
-        $disk = Storage::disk('local');
-        if ($payroll->file_path && $disk->exists($payroll->file_path)) {
-            return;
-        }
-
-        $dir = 'payrolls/' . $payroll->employee_id;
-        $path = $dir . '/' . $this->sanitizePayrollStorageFileName($payroll->file_name ?? 'nomina.pdf');
-        $disk->makeDirectory($dir);
-        $disk->put($path, $pdfContent);
-        $payroll->update(['file_path' => $path]);
+        // Abrir una nómina no escribe en el disco local ni cambia file_path.
     }
 }

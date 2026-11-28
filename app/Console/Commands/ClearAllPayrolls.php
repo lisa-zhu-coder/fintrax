@@ -3,8 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Models\Payroll;
+use App\Support\PrivateDocumentStorage;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Storage;
 
 class ClearAllPayrolls extends Command
 {
@@ -30,10 +30,11 @@ class ClearAllPayrolls extends Command
         $deleted = 0;
         Payroll::withTrashed()->orderBy('id')->chunk(100, function ($payrolls) use (&$deleted) {
             foreach ($payrolls as $payroll) {
-                if ($payroll->file_path && Storage::disk('local')->exists($payroll->file_path)) {
-                    Storage::disk('local')->delete($payroll->file_path);
-                }
+                $storedPath = $payroll->file_path;
                 $payroll->forceDelete();
+                if (is_string($storedPath) && $storedPath !== '') {
+                    PrivateDocumentStorage::deleteIfUnreferenced($storedPath);
+                }
                 $deleted++;
             }
         });

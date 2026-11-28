@@ -106,9 +106,7 @@
                                     <span class="text-sm text-slate-700">Archivo actual: {{ basename($invoice->file_path) }}</span>
                                 </div>
                                 @php
-                                    $mimeType = \Illuminate\Support\Facades\Storage::disk('local')->exists($invoice->file_path) 
-                                        ? \Illuminate\Support\Facades\Storage::disk('local')->mimeType($invoice->file_path) 
-                                        : 'application/octet-stream';
+                                    $mimeType = \App\Support\PrivateDocumentStorage::mimeType((string) $invoice->file_path);
                                 @endphp
                                 <a href="#" 
                                    data-invoice-preview 

@@ -125,20 +125,13 @@ final class ScheduleCompensationService
         $message = match ($status) {
             ScheduleCompensationProposalStatus::READY,
             ScheduleCompensationProposalStatus::NEEDS_REVIEW => sprintf(
-                '%s · Contrato %sh · Planificado %sh · %sh compensables disponibles',
-                $employee->full_name,
+                'Contrato %sh · Planificado %sh · %sh compensables disponibles',
                 rtrim(rtrim(number_format($contractH, 2, '.', ''), '0'), '.'),
                 rtrim(rtrim(number_format($plannedH, 2, '.', ''), '0'), '.'),
                 rtrim(rtrim(number_format($availableH, 2, '.', ''), '0'), '.')
             ).($proposedH > 0 ? sprintf(' · Propuesta %sh', rtrim(rtrim(number_format($proposedH, 2, '.', ''), '0'), '.')) : ''),
-            ScheduleCompensationProposalStatus::INSUFFICIENT => sprintf(
-                '%s · Déficit planificado, pero sin saldo suficiente en bolsa.',
-                $employee->full_name
-            ),
-            ScheduleCompensationProposalStatus::BLOCKED => sprintf(
-                '%s · Compensación no aplicable automáticamente.',
-                $employee->full_name
-            ),
+            ScheduleCompensationProposalStatus::INSUFFICIENT => 'Déficit planificado, pero sin saldo suficiente en bolsa.',
+            ScheduleCompensationProposalStatus::BLOCKED => 'Compensación no aplicable automáticamente.',
             default => '',
         };
 

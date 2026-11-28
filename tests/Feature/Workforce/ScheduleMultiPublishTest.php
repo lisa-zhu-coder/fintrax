@@ -58,6 +58,7 @@ class ScheduleMultiPublishTest extends TestCase
             'permissions' => [
                 'hr.workforce_schedules.view' => true,
                 'hr.workforce_schedules.edit' => true,
+                'hr.workforce_schedules.publish' => true,
             ],
         ]);
 

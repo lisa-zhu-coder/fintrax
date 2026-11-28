@@ -27,6 +27,8 @@
      data-store-name="{{ $store->name }}"
      data-week-start="{{ $weekStart->toDateString() }}"
      data-can-edit="{{ $canEdit ? '1' : '0' }}"
+     data-can-delete="{{ ($canDelete ?? false) ? '1' : '0' }}"
+     data-can-publish="{{ ($canPublish ?? false) ? '1' : '0' }}"
      data-paste-url="{{ route('workforce.schedules.paste') }}"
      data-transfer-week-url="{{ route('workforce.schedules.transfer-employee-week') }}"
      data-undo-transfer-week-url="{{ route('workforce.schedules.undo-employee-week-transfer') }}"
@@ -63,14 +65,31 @@
                     <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold {{ $statusBadge }}">
                         {{ $planStatus['label'] ?? '—' }}
                     </span>
-                    <span class="text-sm text-slate-500 dark:text-slate-400">
-                        @if($viewMode === 'day')
-                            {{ $anchor->format('d/m/Y') }}
-                        @elseif($viewMode === 'month')
-                            {{ $monthStart->translatedFormat('F Y') }}
-                        @else
-                            {{ $weekStart->format('d/m/Y') }} – {{ $weekEnd->format('d/m/Y') }}
-                        @endif
+                    <span class="relative z-30 inline-flex" id="schedule-jump">
+                        <button type="button"
+                                id="schedule-jump-button"
+                                class="text-sm text-slate-500 underline-offset-2 hover:underline dark:text-slate-400"
+                                aria-haspopup="dialog"
+                                aria-expanded="false"
+                                aria-controls="schedule-jump-calendar">
+                            @if($viewMode === 'day')
+                                {{ $anchor->format('d/m/Y') }}
+                            @elseif($viewMode === 'month')
+                                {{ $monthStart->translatedFormat('F Y') }}
+                            @else
+                                {{ $weekStart->format('d/m/Y') }} – {{ $weekEnd->format('d/m/Y') }}
+                            @endif
+                        </button>
+                        <div id="schedule-jump-calendar"
+                             class="absolute left-0 top-full z-30 mt-2 hidden w-64 rounded-2xl bg-white p-2 shadow-xl ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-600"
+                             role="dialog"
+                             aria-label="Elegir fecha"
+                             data-mode="{{ $viewMode }}"
+                             data-anchor="{{ $anchor->toDateString() }}"
+                             data-store-id="{{ $store->id }}"
+                             data-base-week="{{ route('workforce.schedules.index') }}"
+                             data-base-day="{{ route('workforce.schedules.day') }}"
+                             data-base-month="{{ route('workforce.schedules.month') }}"></div>
                     </span>
                 </div>
                 @if(($planStatus['status'] ?? '') === 'unpublished_changes')
@@ -105,8 +124,10 @@
                 <a href="{{ route('workforce.schedules.index', ['store_id' => $store->id, 'week' => $prevWeek]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">←</a>
                 <a href="{{ route('workforce.schedules.index', ['store_id' => $store->id, 'week' => $nextWeek]) }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">→</a>
             @endif
-            @if($canEdit)
+            @if($canManageScheduleRoles ?? false)
                 <a href="{{ route('workforce.schedule-roles.index') }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Configurar puestos</a>
+            @endif
+            @if($canEdit)
                 <a href="{{ route('workforce.schedule-templates.index') }}" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Plantillas</a>
             @endif
         </form>
@@ -121,25 +142,40 @@
         </div>
     @endif
 
-    @if($canEdit)
+    @if($canEdit || ($canPublish ?? false))
     <div class="flex flex-wrap items-center gap-2 rounded-2xl bg-white dark:bg-slate-800 p-3 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
+        @if($canEdit)
         <button type="button" id="btn-open-editor" class="rounded-xl bg-brand-600 px-3 py-2 text-sm font-semibold text-white">+ Añadir</button>
         <button type="button" id="btn-copy-week" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">Copiar semana</button>
         <button type="button" id="btn-bulk-role" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">Puesto masivo</button>
+        @endif
+        @if($canPublish ?? false)
         <button type="button" id="btn-publish-schedules" class="rounded-xl bg-[#224D5F] px-3 py-2 text-sm font-semibold text-white">Publicar horarios</button>
+        @endif
         <span id="schedule-save-status" class="self-center text-[11px] font-medium text-slate-500 dark:text-slate-400" aria-live="polite"></span>
         <span id="schedule-selection-count" class="hidden self-center rounded-full bg-slate-100 dark:bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-200" aria-live="polite"></span>
+        @if($canEdit)
         <details class="relative self-center">
             <summary class="list-none cursor-pointer rounded-lg border border-slate-200 dark:border-slate-600 px-2 py-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700" title="Atajos de teclado" aria-label="Atajos de teclado">⌘</summary>
-            <div class="absolute right-0 z-40 mt-1 w-64 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 p-3 text-[11px] text-slate-600 dark:text-slate-300 shadow-lg space-y-1">
+            <div class="absolute right-0 z-40 mt-1 w-80 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 p-3 text-[11px] text-slate-600 dark:text-slate-300 shadow-lg">
                 <p class="font-semibold text-slate-800 dark:text-slate-100">Atajos del calendario</p>
-                <p>Flechas · navegar · Shift+flechas · rango</p>
-                <p>Enter · crear / editar · Esc · cerrar</p>
-                <p>⌘/Ctrl+C V Z Y A · copiar pegar deshacer rehacer todo</p>
-                <p>Supr · eliminar turnos · Shift+F10 · menú</p>
+                <ul class="mt-2 space-y-1.5">
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">Flechas</span> — moverse de una celda a otra</li>
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">Mayús + flechas</span> — ampliar la selección</li>
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">Intro</span> — crear o editar la celda seleccionada</li>
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">Esc</span> — cerrar el menú o el editor</li>
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">⌘ o Ctrl + C</span> — copiar los turnos seleccionados</li>
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">⌘ o Ctrl + V</span> — pegar los turnos copiados</li>
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">⌘ o Ctrl + Z</span> — deshacer el último cambio</li>
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">⌘ o Ctrl + Mayús + Z</span> — rehacer el cambio deshecho</li>
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">⌘ o Ctrl + Y</span> — rehacer el cambio deshecho</li>
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">⌘ o Ctrl + A</span> — seleccionar todas las celdas</li>
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">Supr o Retroceso</span> — eliminar los turnos seleccionados</li>
+                    <li><span class="font-semibold text-slate-800 dark:text-slate-100">Mayús + F10</span> — abrir el menú de la celda</li>
+                </ul>
             </div>
         </details>
-        <span class="self-center text-[11px] text-slate-500 dark:text-slate-400">Primer clic selecciona · Segundo clic / Enter abre · Arrastra o Shift+flechas · ⌘C / ⌘V</span>
+        @endif
     </div>
     @endif
 
@@ -294,11 +330,7 @@
     </div>
     @endif
 
-    <p class="text-xs text-slate-500 dark:text-slate-400">
-        Las ausencias se muestran siempre en gris. El resumen de horas planificadas no es cálculo laboral definitivo (Fase 4.4).
-    </p>
-
-    @if($canEdit)
+    @if($canEdit || ($canPublish ?? false))
     {{-- Drawer editor contextual --}}
     <div id="schedule-drawer-backdrop" class="fixed inset-0 z-40 bg-slate-900/40 hidden" aria-hidden="true"></div>
     @php
@@ -582,6 +614,7 @@
         </button>
     </div>
 
+    @if($canPublish ?? false)
     <dialog id="modal-publish-schedules" class="rounded-2xl p-0 w-full max-w-2xl backdrop:bg-slate-900/40">
         <div class="bg-white dark:bg-slate-800 flex flex-col max-h-[85vh]">
             <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700">
@@ -616,9 +649,10 @@
         </div>
     </dialog>
     @endif
+    @endif
 </div>
 
-@if($canEdit)
+@if($canEdit || ($canPublish ?? false))
 <style>
   .schedule-employee-row.row-drag-source td { background-color: rgba(37, 173, 159, 0.10) !important; }
   .schedule-employee-row.row-drag-target td { outline: 2px solid rgba(34, 77, 95, 0.45); outline-offset: -2px; background-color: rgba(34, 77, 95, 0.08) !important; }
@@ -650,6 +684,130 @@
   }
 </style>
 <script src="{{ asset('workforce/js/schedule-keyboard-core.js') }}?v=1"></script>
-<script src="{{ asset('workforce/js/schedule-editor.js') }}?v=24" defer></script>
+<script src="{{ asset('workforce/js/schedule-editor.js') }}?v=25" defer></script>
 @endif
+<script>
+(function () {
+    const root = document.getElementById('schedule-jump');
+    const button = document.getElementById('schedule-jump-button');
+    const panel = document.getElementById('schedule-jump-calendar');
+    if (!root || !button || !panel) {
+        return;
+    }
+
+    const mode = panel.dataset.mode;
+    const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    const weekdays = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+    const anchor = parseIso(panel.dataset.anchor);
+    let visible = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+
+    function parseIso(value) {
+        const [year, month, day] = value.split('-').map(Number);
+        return new Date(year, month - 1, day);
+    }
+
+    function toIso(date) {
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const day = String(date.getDate()).padStart(2, '0');
+        return date.getFullYear() + '-' + month + '-' + day;
+    }
+
+    function render() {
+        const year = visible.getFullYear();
+        const month = visible.getMonth();
+        const first = new Date(year, month, 1);
+        const pad = (first.getDay() + 6) % 7;
+        const days = new Date(year, month + 1, 0).getDate();
+        const selectedMonday = new Date(anchor);
+        selectedMonday.setDate(anchor.getDate() - ((anchor.getDay() + 6) % 7));
+        const selectedSunday = new Date(selectedMonday);
+        selectedSunday.setDate(selectedMonday.getDate() + 6);
+
+        let html = '<div class="mb-1 flex items-center justify-between px-1">'
+            + '<button type="button" data-nav="-1" class="rounded-lg px-2 py-1 text-sm font-semibold text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700" aria-label="Mes anterior">‹</button>'
+            + '<div class="text-sm font-semibold capitalize text-slate-800 dark:text-slate-100">' + months[month] + ' ' + year + '</div>'
+            + '<button type="button" data-nav="1" class="rounded-lg px-2 py-1 text-sm font-semibold text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700" aria-label="Mes siguiente">›</button>'
+            + '</div><div class="grid grid-cols-7 px-1 text-center text-[10px] font-semibold text-slate-400">';
+        weekdays.forEach(function (label) {
+            html += '<span class="py-1">' + label + '</span>';
+        });
+        html += '</div><div class="grid grid-cols-7 gap-0.5 p-1">';
+        for (let blank = 0; blank < pad; blank++) {
+            html += '<span></span>';
+        }
+        for (let day = 1; day <= days; day++) {
+            const date = new Date(year, month, day);
+            const value = toIso(date);
+            const selected = value === toIso(anchor);
+            const inWeek = mode === 'week' && date >= selectedMonday && date <= selectedSunday;
+            const tone = selected
+                ? 'bg-[#25AD9F] text-white'
+                : (inWeek
+                    ? 'bg-[#25AD9F]/15 text-slate-800 dark:text-slate-100'
+                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700');
+            html += '<button type="button" data-date="' + value + '" class="h-8 rounded-lg text-xs font-semibold ' + tone + '">' + day + '</button>';
+        }
+        html += '</div>';
+        panel.innerHTML = html;
+    }
+
+    function openPanel() {
+        render();
+        panel.classList.remove('hidden');
+        button.setAttribute('aria-expanded', 'true');
+    }
+
+    function closePanel() {
+        panel.classList.add('hidden');
+        button.setAttribute('aria-expanded', 'false');
+    }
+
+    button.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (panel.classList.contains('hidden')) {
+            openPanel();
+        } else {
+            closePanel();
+        }
+    });
+
+    panel.addEventListener('click', function (event) {
+        const nav = event.target.closest('[data-nav]');
+        if (nav) {
+            visible.setMonth(visible.getMonth() + Number(nav.dataset.nav));
+            render();
+            return;
+        }
+        const day = event.target.closest('[data-date]');
+        if (!day) {
+            return;
+        }
+        const params = new URLSearchParams();
+        params.set('store_id', panel.dataset.storeId);
+        let base = panel.dataset.baseWeek;
+        if (mode === 'day') {
+            base = panel.dataset.baseDay;
+            params.set('date', day.dataset.date);
+        } else if (mode === 'month') {
+            base = panel.dataset.baseMonth;
+            params.set('date', day.dataset.date);
+        } else {
+            params.set('week', day.dataset.date);
+        }
+        window.location.assign(base + '?' + params.toString());
+    });
+
+    document.addEventListener('click', function (event) {
+        if (!root.contains(event.target)) {
+            closePanel();
+        }
+    });
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+            closePanel();
+        }
+    });
+})();
+</script>
 @endsection

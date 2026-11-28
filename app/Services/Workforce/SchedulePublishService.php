@@ -13,6 +13,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 final class SchedulePublishService
 {
@@ -70,6 +71,13 @@ final class SchedulePublishService
         ?string $notes = null,
         array $compensationDecisions = [],
     ): array {
+        if (! $actor->hasPermission('hr.workforce_schedules.publish')) {
+            throw new HttpException(403, 'No tiene permiso para publicar horarios.');
+        }
+        if (! $actor->canAccessStore((int) $store->id)) {
+            throw new HttpException(403, 'No tiene acceso a este establecimiento.');
+        }
+
         $normalized = collect($weekStarts)
             ->map(fn ($d) => $this->plans->weekBounds(CarbonImmutable::parse($d, 'Europe/Madrid'))[0]->toDateString())
             ->unique()

@@ -93,6 +93,7 @@ class WorkdayValidationTest extends TestCase
                 'hr.workforce_punches.correct' => true,
                 'hr.workforce_schedules.view' => true,
                 'hr.workforce_schedules.edit' => true,
+                'hr.workforce_schedules.publish' => true,
             ],
         ]);
 

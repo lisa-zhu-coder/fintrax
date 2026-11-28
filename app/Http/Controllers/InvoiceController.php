@@ -8,7 +8,10 @@ use App\Models\Order;
 use App\Models\Store;
 use App\Models\Supplier;
 use App\Services\InvoiceDataExtractor;
+use App\Support\PrivateDocumentStorage;
+use App\Support\PrivateDocumentStorageException;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -61,13 +64,12 @@ class InvoiceController extends Controller
     public function clearUploadSession()
     {
         $filePath = session('uploaded_file_path');
-        
-        // Eliminar archivo temporal si existe
-        if ($filePath && Storage::disk('local')->exists($filePath)) {
+
+        if (is_string($filePath) && str_starts_with($filePath, 'temp_invoices/') && Storage::disk('local')->exists($filePath)) {
             try {
                 Storage::disk('local')->delete($filePath);
             } catch (\Exception $e) {
-                Log::warning('Error eliminando archivo temporal: ' . $e->getMessage());
+                Log::warning('No se pudo eliminar un archivo temporal de factura.');
             }
         }
         
@@ -113,11 +115,14 @@ class InvoiceController extends Controller
 
         try {
             $file = $request->file('file');
-            $year = Carbon::now()->format('Y');
-            $fileName = time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
-            $filePath = $file->storeAs("invoices/{$year}", $fileName, 'local');
+            $extension = $this->extensionFromUploadedFile($file);
+            $bytes = file_get_contents($file->getRealPath());
+            if (! is_string($bytes) || $bytes === '') {
+                return back()->withInput()->with('error', 'No se ha podido guardar el documento.');
+            }
+            $filePath = 'temp_invoices/'.now()->format('YmdHis').'_'.bin2hex(random_bytes(8)).'.'.$extension;
+            Storage::disk('local')->put($filePath, $bytes);
 
-            // Extraer datos automáticamente del archivo
             $extractor = new InvoiceDataExtractor();
             $extractedData = $extractor->extractFromFile(
                 Storage::disk('local')->path($filePath),
@@ -148,7 +153,7 @@ class InvoiceController extends Controller
                 ->with('success', $message)
                 ->with('from_upload', true);
         } catch (\Exception $e) {
-            Log::error('Error subiendo factura: ' . $e->getMessage());
+            Log::error('Error subiendo factura.');
             return back()->withInput()->with('error', 'Error al subir el archivo: ' . $e->getMessage());
         }
     }
@@ -171,17 +176,16 @@ class InvoiceController extends Controller
             'store_id' => 'nullable|exists:stores,id',
         ]);
 
+        $filePath = null;
+        $invoice = null;
         try {
-            $filePath = null;
+            $year = Carbon::parse($validated['date'])->format('Y');
 
             if (session('uploaded_file_path')) {
-                $filePath = session('uploaded_file_path');
+                $filePath = $this->persistInvoiceFromTemp((string) session('uploaded_file_path'), $year);
                 session()->forget(['uploaded_file_path', 'uploaded_file_name', 'extracted_data', 'from_upload']);
             } elseif ($request->hasFile('file')) {
-                $file = $request->file('file');
-                $year = Carbon::parse($validated['date'])->format('Y');
-                $fileName = time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
-                $filePath = $file->storeAs("invoices/{$year}", $fileName, 'local');
+                $filePath = $this->persistUploadedInvoice($request->file('file'), $year);
             }
 
             $invoice = Invoice::create([
@@ -232,12 +236,14 @@ class InvoiceController extends Controller
 
             return redirect()->route('invoices.show', $invoice)
                 ->with('success', 'Factura creada correctamente');
-        } catch (\Exception $e) {
-            Log::error('Error creando factura: ' . $e->getMessage());
-            
-            // Si hay un error y había un archivo en sesión, mantenerlo para que el usuario no lo pierda
-            // (solo se limpiará cuando se cree exitosamente o cuando el usuario cancele)
-            
+        } catch (PrivateDocumentStorageException $e) {
+            return back()->withInput()->with('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            if ($invoice === null && is_string($filePath) && $filePath !== '') {
+                PrivateDocumentStorage::deleteIfUnreferenced($filePath);
+            }
+            Log::error('Error creando factura.');
+
             return back()->withInput()->with('error', 'Error al crear la factura');
         }
     }
@@ -306,25 +312,21 @@ class InvoiceController extends Controller
             }
         }
 
+        $previousPath = $invoice->file_path;
+        $newPath = null;
         try {
-            // Manejar subida de archivo si existe
             if ($request->hasFile('file')) {
-                // Eliminar archivo anterior si existe
-                if ($invoice->file_path && Storage::disk('local')->exists($invoice->file_path)) {
-                    Storage::disk('local')->delete($invoice->file_path);
-                }
-
-                $file = $request->file('file');
                 $year = Carbon::parse($validated['date'])->format('Y');
-                $fileName = time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
-                $filePath = $file->storeAs("invoices/{$year}", $fileName, 'local');
-                $validated['file_path'] = $filePath;
+                $newPath = $this->persistUploadedInvoice($request->file('file'), $year);
+                $validated['file_path'] = $newPath;
             } else {
-                // Si no se sube nuevo archivo, mantener el existente
                 $validated['file_path'] = $invoice->file_path;
             }
 
             $invoice->update($validated);
+            if (is_string($newPath) && is_string($previousPath) && $previousPath !== '' && $previousPath !== $newPath) {
+                PrivateDocumentStorage::deleteIfUnreferenced($previousPath);
+            }
 
             // Manejar enlace con gasto existente
             if ($request->has('expense_id') && $request->expense_id) {
@@ -343,8 +345,13 @@ class InvoiceController extends Controller
 
             return redirect()->route('invoices.show', $invoice)
                 ->with('success', 'Factura actualizada correctamente');
-        } catch (\Exception $e) {
-            Log::error('Error actualizando factura: ' . $e->getMessage());
+        } catch (PrivateDocumentStorageException $e) {
+            return back()->withInput()->with('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            if (is_string($newPath) && $newPath !== '' && $invoice->file_path !== $newPath) {
+                PrivateDocumentStorage::deleteIfUnreferenced($newPath);
+            }
+            Log::error('Error actualizando factura.');
             return back()->withInput()->with('error', 'Error al actualizar la factura');
         }
     }
@@ -356,11 +363,18 @@ class InvoiceController extends Controller
     {
         $invoice = Invoice::findOrFail($id);
 
-        if (!$invoice->file_path || !Storage::disk('local')->exists($invoice->file_path)) {
+        $bytes = $this->invoiceBytes($invoice);
+        if ($bytes === null) {
             abort(404, 'Archivo no encontrado');
         }
 
-        return Storage::disk('local')->download($invoice->file_path);
+        $extension = PrivateDocumentStorage::extensionOf((string) $invoice->file_path) ?: 'pdf';
+
+        return response($bytes, 200, [
+            'Content-Type' => PrivateDocumentStorage::mimeType((string) $invoice->file_path),
+            'Content-Disposition' => 'attachment; filename="factura.'.$extension.'"',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     /**
@@ -370,11 +384,11 @@ class InvoiceController extends Controller
     {
         $invoice = Invoice::findOrFail($id);
 
-        if (!$invoice->file_path || !Storage::disk('local')->exists($invoice->file_path)) {
+        if (!$invoice->file_path || !PrivateDocumentStorage::exists($invoice->file_path)) {
             abort(404, 'Archivo no encontrado');
         }
 
-        $mimeType = Storage::disk('local')->mimeType($invoice->file_path);
+        $mimeType = PrivateDocumentStorage::mimeType($invoice->file_path);
         
         return view('invoices.preview', [
             'invoice' => $invoice,
@@ -389,16 +403,17 @@ class InvoiceController extends Controller
     {
         $invoice = Invoice::findOrFail($id);
 
-        if (!$invoice->file_path || !Storage::disk('local')->exists($invoice->file_path)) {
+        $bytes = $this->invoiceBytes($invoice);
+        if ($bytes === null) {
             abort(404, 'Archivo no encontrado');
         }
 
-        $filePath = Storage::disk('local')->path($invoice->file_path);
-        $mimeType = Storage::disk('local')->mimeType($invoice->file_path);
-        
-        return response()->file($filePath, [
-            'Content-Type' => $mimeType,
-            'Content-Disposition' => 'inline; filename="' . basename($invoice->file_path) . '"',
+        $extension = PrivateDocumentStorage::extensionOf((string) $invoice->file_path) ?: 'pdf';
+
+        return response($bytes, 200, [
+            'Content-Type' => PrivateDocumentStorage::mimeType((string) $invoice->file_path),
+            'Content-Disposition' => 'inline; filename="factura.'.$extension.'"',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
@@ -421,8 +436,59 @@ class InvoiceController extends Controller
             return redirect()->route('invoices.index')
                 ->with('success', 'Factura eliminada correctamente');
         } catch (\Exception $e) {
-            Log::error('Error eliminando factura: ' . $e->getMessage());
+            Log::error('Error eliminando factura.');
             return back()->with('error', 'Error al eliminar la factura');
         }
+    }
+
+    private function persistUploadedInvoice(UploadedFile $file, string $year): string
+    {
+        $bytes = file_get_contents($file->getRealPath());
+
+        return PrivateDocumentStorage::storeContents(
+            'invoices/'.$year,
+            is_string($bytes) ? $bytes : '',
+            $this->extensionFromUploadedFile($file)
+        );
+    }
+
+    private function persistInvoiceFromTemp(string $path, string $year): string
+    {
+        if (! str_starts_with($path, 'temp_invoices/') || str_contains($path, '..')) {
+            throw new PrivateDocumentStorageException('No se ha podido guardar el documento.');
+        }
+        $local = Storage::disk('local');
+        if (! $local->exists($path)) {
+            throw new PrivateDocumentStorageException('No se ha podido guardar el documento.');
+        }
+        $bytes = $local->get($path);
+        $extension = PrivateDocumentStorage::extensionOf($path) ?: 'pdf';
+        $stored = PrivateDocumentStorage::storeContents(
+            'invoices/'.$year,
+            is_string($bytes) ? $bytes : '',
+            $extension
+        );
+        $local->delete($path);
+
+        return $stored;
+    }
+
+    private function extensionFromUploadedFile(UploadedFile $file): string
+    {
+        return match ($file->getMimeType()) {
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            default => 'pdf',
+        };
+    }
+
+    private function invoiceBytes(Invoice $invoice): ?string
+    {
+        if (! is_string($invoice->file_path) || $invoice->file_path === '') {
+            return null;
+        }
+        $bytes = PrivateDocumentStorage::get($invoice->file_path);
+
+        return is_string($bytes) && $bytes !== '' ? $bytes : null;
     }
 }

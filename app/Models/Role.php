@@ -125,6 +125,11 @@ class Role extends Model
             return true;
         }
 
+        // Workforce no hereda view/edit/delete/export genéricos. Hace falta la clave concreta.
+        if (str_starts_with($permission, 'hr.workforce_') || str_starts_with($permission, 'settings.workforce_')) {
+            return false;
+        }
+
         $parts = explode('.', $permission);
         $action = end($parts);
 

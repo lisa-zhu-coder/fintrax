@@ -641,8 +641,29 @@ class SchedulePlanningTest extends TestCase
             ]))
             ->assertOk()
             ->assertSee('Planificación mensual')
+            ->assertSee('data-mode="month"', false)
             ->assertDontSee('Historial de versiones')
             ->assertDontSee('Ver cambios');
+
+        $this->actingAs($this->admin)
+            ->get(route('workforce.schedules.index', [
+                'store_id' => $this->store->id,
+                'week' => '2026-11-21',
+            ]))
+            ->assertOk()
+            ->assertSee('16/11/2026')
+            ->assertSee('22/11/2026')
+            ->assertSee('id="schedule-jump-button"', false)
+            ->assertSee('data-mode="week"', false);
+
+        $this->actingAs($this->admin)
+            ->get(route('workforce.schedules.day', [
+                'store_id' => $this->store->id,
+                'date' => '2026-11-21',
+            ]))
+            ->assertOk()
+            ->assertSee('21/11/2026')
+            ->assertSee('data-mode="day"', false);
     }
 
     public function test_empty_optional_slot_no_longer_triggers_validation_required(): void

@@ -101,7 +101,7 @@ class SettingsNavigation
                     'route' => 'workforce.schedule-roles.index',
                     'routes' => ['workforce.schedule-roles.*'],
                     'label' => 'Puestos de planificación',
-                    'permission' => ['settings.workforce_schedule_roles.manage', 'hr.workforce_schedules.edit'],
+                    'permission' => 'settings.workforce_schedule_roles.manage',
                 ],
                 [
                     'key' => 'devices',
@@ -109,7 +109,7 @@ class SettingsNavigation
                     'route' => 'workforce.admin.devices',
                     'routes' => ['workforce.admin.devices*', 'workforce.devices.*'],
                     'label' => 'Tablets',
-                    'permission' => ['settings.workforce_devices.manage', 'hr.workforce_devices.manage'],
+                    'permission' => 'hr.workforce_devices.manage',
                 ],
                 [
                     'key' => 'labor-policies',
@@ -410,8 +410,6 @@ class SettingsNavigation
             'settings.workforce_contract_profiles.view',
             'settings.workforce_absence_types.view',
             'settings.workforce_schedule_roles.manage',
-            'settings.workforce_devices.manage',
-            'hr.workforce_schedules.edit',
             'hr.workforce_devices.manage',
         ];
 

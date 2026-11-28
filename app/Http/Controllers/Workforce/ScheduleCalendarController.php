@@ -45,10 +45,18 @@ class ScheduleCalendarController extends Controller
         private readonly ScheduleCompensationService $compensations,
     ) {
         $this->middleware('permission:hr.workforce_schedules.view')->only([
-            'index', 'day', 'month', 'showJson', 'publishPreview', 'changes',
+            'index', 'day', 'month', 'changes',
         ]);
-        $this->middleware('permission:hr.workforce_schedules.edit')->except([
-            'index', 'day', 'month', 'showJson', 'publishPreview', 'changes',
+        $this->middleware('permission:hr.workforce_schedules.edit')->only([
+            'storeShift', 'updateShift', 'storeAbsence', 'updateAbsence',
+            'copyWeek', 'paste', 'transferEmployeeWeek', 'undoEmployeeWeekTransfer',
+            'applyTemplate', 'bulkRole', 'previewSlot',
+        ]);
+        $this->middleware('permission:hr.workforce_schedules.delete')->only([
+            'destroyShift', 'destroyAbsence', 'deleteBatch', 'restoreDeletedBatch', 'redeleteRestoredBatch',
+        ]);
+        $this->middleware('permission:hr.workforce_schedules.publish')->only([
+            'publish', 'publishPreview', 'publishReview', 'publishBatch',
         ]);
     }
 
@@ -1264,6 +1272,9 @@ class ScheduleCalendarController extends Controller
             'contractLabels' => $contractLabels,
             'unassignedMinutes' => $unassignedMinutes,
             'canEdit' => $request->user()->hasPermission('hr.workforce_schedules.edit'),
+            'canDelete' => $request->user()->hasPermission('hr.workforce_schedules.delete'),
+            'canPublish' => $request->user()->hasPermission('hr.workforce_schedules.publish'),
+            'canManageScheduleRoles' => $request->user()->hasPermission('settings.workforce_schedule_roles.manage'),
             'prevWeek' => $weekStart->subWeek()->toDateString(),
             'nextWeek' => $weekStart->addWeek()->toDateString(),
             'prevDay' => $anchor->subDay()->toDateString(),

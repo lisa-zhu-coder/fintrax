@@ -11,7 +11,7 @@
      title="Ausencia (siempre en gris)">
     <div class="flex items-center justify-between gap-1">
         <span class="truncate">{{ $absence->type?->name ?? 'Ausencia' }}</span>
-        @if($canEdit ?? false)
+        @if($canDelete ?? false)
             <button type="button" class="schedule-absence-delete opacity-70 hover:opacity-100 text-rose-700 dark:text-rose-300" data-absence-id="{{ $absence->id }}" title="Eliminar">×</button>
         @endif
     </div>

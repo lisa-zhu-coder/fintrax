@@ -55,7 +55,7 @@
      title="{{ $label }} {{ $start }}–{{ $endLabel }}">
     <div class="flex items-center justify-between gap-1">
         <span class="tabular-nums">{{ $start }}–{{ $end }}@if($crossesMidnight)<span class="opacity-90"> +1d</span>@endif</span>
-        @if(($canEdit ?? false) && $shift->slots->count() <= 1)
+        @if(($canDelete ?? false) && $shift->slots->count() <= 1)
             <button type="button" class="schedule-shift-delete opacity-70 hover:opacity-100" data-shift-id="{{ $shift->id }}" title="Eliminar">×</button>
         @endif
     </div>

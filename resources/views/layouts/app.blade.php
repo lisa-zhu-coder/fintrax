@@ -719,11 +719,6 @@
                             <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707"/><circle cx="12" cy="12" r="4"/></svg>
                             <span class="sidebar-submenu-text">Vacaciones</span></a>
                         @endif
-                        @if(auth()->user()->hasAnyPermission(['hr.payroll.view', 'hr.payroll.upload', 'hr.payroll.send', 'hr.payroll.delete', 'hr.employees.configure']))
-                        <a href="{{ route('payroll.pending-send') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('payroll.*') || request()->routeIs('payrolls.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
-                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
-                            <span class="sidebar-submenu-text">Nóminas</span></a>
-                        @endif
                     </div>
                 </div>
                 @endif

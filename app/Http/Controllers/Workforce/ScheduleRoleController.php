@@ -22,7 +22,7 @@ class ScheduleRoleController extends Controller
 
     public function __construct()
     {
-        $this->middleware('permission:hr.workforce_schedules.edit');
+        $this->middleware('permission:settings.workforce_schedule_roles.manage');
     }
 
     public function index(): View

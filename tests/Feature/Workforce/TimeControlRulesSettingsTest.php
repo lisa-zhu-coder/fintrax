@@ -64,6 +64,7 @@ class TimeControlRulesSettingsTest extends TestCase
                 'settings.workforce_absence_types.view' => true,
                 'settings.workforce_absence_types.edit' => true,
                 'hr.workforce_schedules.edit' => true,
+                'settings.workforce_schedule_roles.manage' => true,
                 'hr.workforce_devices.manage' => true,
             ],
         ]);

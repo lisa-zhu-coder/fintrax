@@ -28,5 +28,7 @@
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="PRIVATE_DOCUMENTS_DISK" value="private"/>
+        <env name="PRIVATE_DOCUMENTS_DRIVER" value="local"/>
     </php>
 </phpunit>

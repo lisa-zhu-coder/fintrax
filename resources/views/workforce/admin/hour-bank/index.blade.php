@@ -26,9 +26,6 @@
         <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
                 <h1 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Bolsa de horas</h1>
-                <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Saldo disponible y compensación ya programada en los horarios. Aquí solo aparecen las horas que todavía necesitan una decisión.
-                </p>
             </div>
         </div>
 

@@ -5,7 +5,11 @@
  */
 (function () {
   const app = document.getElementById('schedule-app');
-  if (!app || app.dataset.canEdit !== '1') return;
+  if (!app) return;
+  const canEdit = app.dataset.canEdit === '1';
+  const canDelete = app.dataset.canDelete === '1';
+  const canPublish = app.dataset.canPublish === '1';
+  if (!canEdit && !canPublish) return;
 
   let csrf = app.dataset.csrf;
   const planVersionId = app.dataset.planVersionId;
@@ -1205,7 +1209,7 @@
       '<div class="flex items-center justify-between gap-1">' +
       '<span class="tabular-nums">' + slot.start_time + '–' + slot.end_time
         + (slot.crosses_midnight ? ' <span class="opacity-90">+1d</span>' : '') + '</span>' +
-      '<button type="button" class="schedule-shift-delete opacity-70 hover:opacity-100" data-shift-id="' + shift.id + '" title="Eliminar">×</button>' +
+      (canDelete ? '<button type="button" class="schedule-shift-delete opacity-70 hover:opacity-100" data-shift-id="' + shift.id + '" title="Eliminar">×</button>' : '') +
       '</div>' +
       '<div class="truncate opacity-95">' + escapeHtml(shift.role_name) + '</div>' +
       '</div>'
@@ -1227,7 +1231,7 @@
       ' title="Ausencia (siempre en gris)">' +
       '<div class="flex items-center justify-between gap-1">' +
       '<span class="truncate">' + escapeHtml(absence.type_name) + '</span>' +
-      '<button type="button" class="schedule-absence-delete opacity-70 hover:opacity-100 text-rose-700 dark:text-rose-300" data-absence-id="' + absence.id + '" title="Eliminar">×</button>' +
+      (canDelete ? '<button type="button" class="schedule-absence-delete opacity-70 hover:opacity-100 text-rose-700 dark:text-rose-300" data-absence-id="' + absence.id + '" title="Eliminar">×</button>' : '') +
       '</div>' +
       '<div class="text-[10px] font-medium opacity-80">' + escapeHtml(absence.coverage_label || 'Todo el día') + '</div>' +
       '</div>'
@@ -1519,13 +1523,14 @@
   document.querySelectorAll('.schedule-cell').forEach((cell) => {
     cell.addEventListener('click', (e) => {
       const delShift = e.target.closest('.schedule-shift-delete');
+      const delAbs = e.target.closest('.schedule-absence-delete');
+      if (!canEdit && !(canDelete && (delShift || delAbs))) return;
       if (delShift) {
         e.preventDefault();
         e.stopPropagation();
         deleteShift(delShift.dataset.shiftId);
         return;
       }
-      const delAbs = e.target.closest('.schedule-absence-delete');
       if (delAbs) {
         e.preventDefault();
         e.stopPropagation();
@@ -1793,14 +1798,14 @@
   }
 
   async function deleteShift(id) {
-    if (!id) return;
+    if (!canDelete || !id) return;
     await deleteShiftsByIds([id], {
       confirmMsg: '¿Eliminar turno del borrador?',
     });
   }
 
   async function deleteAbsence(id) {
-    if (!id) return;
+    if (!canDelete || !id) return;
     await deleteAbsencesByIds([id], {
       confirmMsg: '¿Eliminar ausencia del borrador?',
     });
@@ -1809,7 +1814,7 @@
   async function deleteDraftItemsBatch(shiftIds, absenceIds, options = {}) {
     const shifts = [...new Set((shiftIds || []).map(Number).filter((id) => Number.isFinite(id) && id > 0))];
     const absences = [...new Set((absenceIds || []).map(Number).filter((id) => Number.isFinite(id) && id > 0))];
-    if (!shifts.length && !absences.length) return false;
+    if (!canDelete || (!shifts.length && !absences.length)) return false;
     if (options.confirmMsg && !confirm(options.confirmMsg)) return false;
 
     const res = await trackedFetch(deleteBatchUrl, {
@@ -2592,7 +2597,7 @@
       return;
     }
 
-    if (!calendarKeysEnabled(e)) return;
+    if (!canEdit || !calendarKeysEnabled(e)) return;
 
     if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       const cell = state.activeCell || document.activeElement?.closest?.('.schedule-cell') || state.anchorCell;
@@ -2647,6 +2652,7 @@
       return;
     }
     if (key === 'delete' || key === 'backspace') {
+      if (!canDelete) return;
       e.preventDefault();
       deleteSelectedShifts();
       return;

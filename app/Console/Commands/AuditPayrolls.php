@@ -3,8 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Models\Payroll;
+use App\Support\PrivateDocumentStorage;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Storage;
 
 class AuditPayrolls extends Command
 {
@@ -14,13 +14,12 @@ class AuditPayrolls extends Command
 
     public function handle(): int
     {
-        $disk = Storage::disk('local');
         $broken = 0;
         $ok = 0;
 
-        Payroll::withTrashed()->orderBy('id')->chunk(100, function ($payrolls) use ($disk, &$broken, &$ok) {
+        Payroll::withTrashed()->orderBy('id')->chunk(100, function ($payrolls) use (&$broken, &$ok) {
             foreach ($payrolls as $payroll) {
-                $hasFile = $payroll->file_path && $disk->exists($payroll->file_path);
+                $hasFile = $payroll->file_path && PrivateDocumentStorage::exists($payroll->file_path);
                 $hasBase64 = ! empty($payroll->base64_content);
 
                 if ($hasFile || $hasBase64) {

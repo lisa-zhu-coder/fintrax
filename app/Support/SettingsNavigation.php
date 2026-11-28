@@ -80,21 +80,83 @@ class SettingsNavigation
             ],
             'hr' => [
                 [
+                    'key' => 'time-control',
+                    'category' => 'schedules',
+                    'route' => 'settings.workforce.time-control',
+                    'routes' => ['settings.workforce.time-control*'],
+                    'label' => 'Control horario',
+                    'permission' => 'settings.workforce_time_control.view',
+                ],
+                [
+                    'key' => 'store-operating-hours',
+                    'category' => 'schedules',
+                    'route' => 'settings.workforce.store-operating-hours',
+                    'routes' => ['settings.workforce.store-operating-hours*'],
+                    'label' => 'Horario y día operativo',
+                    'permission' => 'settings.workforce_time_control.view',
+                ],
+                [
+                    'key' => 'schedule-roles',
+                    'category' => 'schedules',
+                    'route' => 'workforce.schedule-roles.index',
+                    'routes' => ['workforce.schedule-roles.*'],
+                    'label' => 'Puestos de planificación',
+                    'permission' => 'settings.workforce_schedule_roles.manage',
+                ],
+                [
+                    'key' => 'devices',
+                    'category' => 'schedules',
+                    'route' => 'workforce.admin.devices',
+                    'routes' => ['workforce.admin.devices*', 'workforce.devices.*'],
+                    'label' => 'Tablets',
+                    'permission' => 'hr.workforce_devices.manage',
+                ],
+                [
+                    'key' => 'labor-policies',
+                    'category' => 'policy',
+                    'route' => 'settings.workforce.labor-policies',
+                    'routes' => ['settings.workforce.labor-policies*'],
+                    'label' => 'Políticas laborales',
+                    'permission' => 'settings.workforce_labor_policies.view',
+                ],
+                [
+                    'key' => 'contract-profiles',
+                    'category' => 'policy',
+                    'route' => 'settings.workforce.contract-profiles',
+                    'routes' => ['settings.workforce.contract-profiles*'],
+                    'label' => 'Perfiles contractuales',
+                    'permission' => 'settings.workforce_contract_profiles.view',
+                ],
+                [
+                    'key' => 'absence-types',
+                    'category' => 'policy',
+                    'route' => 'settings.workforce.absence-types',
+                    'routes' => ['settings.workforce.absence-types*'],
+                    'label' => 'Tipos de ausencia',
+                    'permission' => 'settings.workforce_absence_types.view',
+                ],
+                [
+                    'key' => 'overtime',
+                    'category' => 'policy',
                     'route' => 'overtime-settings.index',
                     'routes' => ['overtime-settings.*', 'overtime-types.*'],
                     'label' => 'Ajustes de horas extras',
                     'permission' => 'settings.overtime.view',
                 ],
                 [
+                    'key' => 'job-positions',
+                    'category' => 'staff',
                     'route' => 'job-positions-settings.index',
                     'routes' => ['job-positions-settings.*'],
                     'label' => 'Puestos de empleado',
                     'permission' => 'settings.job_positions.manage',
                 ],
                 [
+                    'key' => 'email-templates',
+                    'category' => 'comms',
                     'route' => 'email-templates-settings.index',
                     'routes' => ['email-templates-settings.*'],
-                    'label' => 'Plantillas de email RRHH',
+                    'label' => 'Plantillas de email RR. HH.',
                     'permission' => 'settings.payroll_templates.manage',
                 ],
             ],
@@ -127,7 +189,7 @@ class SettingsNavigation
         };
     }
 
-    public static function userCanAccess(?string $permission): bool
+    public static function userCanAccess(string|array|null $permission): bool
     {
         $user = auth()->user();
         if ($user === null) {
@@ -138,10 +200,31 @@ class SettingsNavigation
             return $user->isSuperAdmin();
         }
 
-        return $user->isSuperAdmin() || $user->hasPermission($permission);
+        if ($user->isSuperAdmin()) {
+            return true;
+        }
+
+        $keys = is_array($permission) ? $permission : [$permission];
+
+        return $user->hasAnyPermission($keys);
     }
 
-    /** @return Collection<int, array{href: string, label: string, active: bool}> */
+    /**
+     * Categorías de Ajustes RR. HH. (primera fila de navegación).
+     *
+     * @return array<string, array{label: string}>
+     */
+    public static function hrCategoryMeta(): array
+    {
+        return [
+            'schedules' => ['label' => 'Horarios y fichajes'],
+            'policy' => ['label' => 'Normativa y contratos'],
+            'staff' => ['label' => 'Personal'],
+            'comms' => ['label' => 'Comunicaciones'],
+        ];
+    }
+
+    /** @return Collection<int, array{href: string, label: string, active: bool, key?: string, category?: string}> */
     public static function tabsFor(string $group): Collection
     {
         $meta = self::groupMeta()[$group] ?? null;
@@ -152,7 +235,57 @@ class SettingsNavigation
         return self::accessibleTabsFor($group);
     }
 
-    /** @return Collection<int, array{href: string, label: string, active: bool}> */
+    /**
+     * Navegación RR. HH. en dos niveles: categorías + subpestañas permitidas.
+     *
+     * @return array{
+     *     categories: list<array{key: string, label: string, href: string, active: bool}>,
+     *     subtabs: list<array{href: string, label: string, active: bool, key?: string}>,
+     *     active_category: ?string
+     * }
+     */
+    public static function hrNavigation(): array
+    {
+        $tabs = self::accessibleTabsFor('hr');
+        $activeCategory = null;
+        foreach ($tabs as $tab) {
+            if (! empty($tab['active'])) {
+                $activeCategory = $tab['category'] ?? null;
+                break;
+            }
+        }
+
+        // Si no hay ruta activa (hub), usar la primera categoría con tabs.
+        if ($activeCategory === null && $tabs->isNotEmpty()) {
+            $activeCategory = $tabs->first()['category'] ?? null;
+        }
+
+        $categories = [];
+        foreach (self::hrCategoryMeta() as $key => $meta) {
+            $categoryTabs = $tabs->where('category', $key)->values();
+            if ($categoryTabs->isEmpty()) {
+                continue;
+            }
+            $categories[] = [
+                'key' => $key,
+                'label' => $meta['label'],
+                'href' => $categoryTabs->first()['href'],
+                'active' => $activeCategory === $key,
+            ];
+        }
+
+        $subtabs = $activeCategory
+            ? $tabs->where('category', $activeCategory)->values()->all()
+            : [];
+
+        return [
+            'categories' => $categories,
+            'subtabs' => $subtabs,
+            'active_category' => $activeCategory,
+        ];
+    }
+
+    /** @return Collection<int, array{href: string, label: string, active: bool, key?: string, category?: string}> */
     private static function accessibleTabsFor(string $group): Collection
     {
         $definitions = self::tabDefinitions()[$group] ?? [];
@@ -166,6 +299,8 @@ class SettingsNavigation
                     'href' => route($tab['route']),
                     'label' => $tab['label'],
                     'active' => $active,
+                    'key' => $tab['key'] ?? null,
+                    'category' => $tab['category'] ?? null,
                 ];
             })
             ->values();
@@ -270,6 +405,12 @@ class SettingsNavigation
             'settings.loan_types.manage',
             'settings.job_positions.manage',
             'settings.payroll_templates.manage',
+            'settings.workforce_time_control.view',
+            'settings.workforce_labor_policies.view',
+            'settings.workforce_contract_profiles.view',
+            'settings.workforce_absence_types.view',
+            'settings.workforce_schedule_roles.manage',
+            'hr.workforce_devices.manage',
         ];
 
         return $user->hasAnyPermission($permissions);

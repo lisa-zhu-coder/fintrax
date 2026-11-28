@@ -33,6 +33,7 @@ class Employee extends Model
         'iban',
         'gross_salary',
         'net_salary',
+        'additional_hour_rate',
         'shirt_size',
         'blazer_size',
         'pants_size',
@@ -45,6 +46,7 @@ class Employee extends Model
         'end_date' => 'date',
         'gross_salary' => 'decimal:2',
         'net_salary' => 'decimal:2',
+        'additional_hour_rate' => 'decimal:2',
     ];
 
     /**
@@ -53,7 +55,7 @@ class Employee extends Model
      */
     protected function castAttribute($key, $value)
     {
-        if (in_array($key, ['hours', 'gross_salary', 'net_salary'], true)) {
+        if (in_array($key, ['hours', 'gross_salary', 'net_salary', 'additional_hour_rate'], true)) {
             if ($value === '' || $value === null) {
                 return null;
             }
@@ -127,5 +129,15 @@ class Employee extends Model
     public function documents(): HasMany
     {
         return $this->hasMany(EmployeeDocument::class);
+    }
+
+    public function workforcePins(): HasMany
+    {
+        return $this->hasMany(WorkforceEmployeePin::class);
+    }
+
+    public function workforceWorkdays(): HasMany
+    {
+        return $this->hasMany(WorkforceWorkday::class);
     }
 }

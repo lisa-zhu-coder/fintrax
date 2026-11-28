@@ -28,21 +28,34 @@ return new class extends Migration
             \DB::table('monthly_objective_settings')->update(['year' => $currentYear]);
         }
 
-        // Completar índices y FK si faltan (recuperación de ejecución parcial)
-        $indexes = \DB::select("SHOW INDEX FROM monthly_objective_settings WHERE Key_name = 'monthly_objective_settings_store_id_year_month_unique'");
+        // Completar índices y FK si faltan (recuperación de ejecución parcial).
+        // MySQL conserva las consultas originales. SQLite solo se usa en pruebas.
+        $driver = Schema::getConnection()->getDriverName();
+        if ($driver === 'sqlite') {
+            $indexes = array_values(array_filter(
+                \DB::select("PRAGMA index_list('monthly_objective_settings')"),
+                fn ($index) => ($index->name ?? null) === 'monthly_objective_settings_store_id_year_month_unique'
+            ));
+            $foreignKeys = array_values(array_filter(
+                \DB::select("PRAGMA foreign_key_list('monthly_objective_settings')"),
+                fn ($foreign) => ($foreign->from ?? null) === 'store_id'
+            ));
+        } else {
+            $indexes = \DB::select("SHOW INDEX FROM monthly_objective_settings WHERE Key_name = 'monthly_objective_settings_store_id_year_month_unique'");
+            $foreignKeys = \DB::select("
+                SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+                WHERE TABLE_SCHEMA = DATABASE()
+                AND TABLE_NAME = 'monthly_objective_settings'
+                AND COLUMN_NAME = 'store_id'
+                AND REFERENCED_TABLE_NAME IS NOT NULL
+            ");
+        }
         if (empty($indexes)) {
             Schema::table('monthly_objective_settings', function (Blueprint $table) {
                 $table->unique(['store_id', 'year', 'month']);
             });
         }
 
-        $foreignKeys = \DB::select("
-            SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
-            WHERE TABLE_SCHEMA = DATABASE()
-            AND TABLE_NAME = 'monthly_objective_settings'
-            AND COLUMN_NAME = 'store_id'
-            AND REFERENCED_TABLE_NAME IS NOT NULL
-        ");
         if (empty($foreignKeys)) {
             Schema::table('monthly_objective_settings', function (Blueprint $table) {
                 $table->foreign('store_id')->references('id')->on('stores')->onDelete('cascade');

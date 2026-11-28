@@ -127,17 +127,23 @@
                             @endif
                         @endif
                     </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Horas contratadas *</span>
-                        <input type="number" name="hours" step="0.5" min="0" value="{{ old('hours', $employee->hours) }}" required class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
+                    @include('employees.partials.labor-contract-fields', [
+                        'mode' => 'edit',
+                        'employee' => $employee,
+                        'employeeHours' => old('hours', $employee->hours),
+                        'contractFeatureEnabled' => $contractFeatureEnabled ?? true,
+                        'canAssignContract' => $canAssignContract ?? false,
+                        'contractProfiles' => $contractProfiles ?? collect(),
+                        'currentContract' => $currentContract ?? null,
+                        'contractHistory' => $contractHistory ?? collect(),
+                    ])
                     <label class="block">
                         <span class="text-xs font-semibold text-slate-700">Fecha de inicio *</span>
-                        <input type="date" name="start_date" value="{{ old('start_date', $employee->start_date->format('Y-m-d')) }}" required class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
+                        <input type="date" name="start_date" value="{{ old('start_date', $employee->start_date->format('Y-m-d')) }}" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
                     </label>
                     <label class="block">
                         <span class="text-xs font-semibold text-slate-700">Fecha de finalización</span>
-                        <input type="date" name="end_date" value="{{ old('end_date', $employee->end_date ? $employee->end_date->format('Y-m-d') : '') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
+                        <input type="date" name="end_date" value="{{ old('end_date', $employee->end_date ? $employee->end_date->format('Y-m-d') : '') }}" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
                     </label>
                     <label class="block md:col-span-2">
                         <span class="text-xs font-semibold text-slate-700">Tiendas a las que pertenece *</span>
@@ -182,6 +188,11 @@
                     <label class="block">
                         <span class="text-xs font-semibold text-slate-700">Salario neto aproximado mensual (€)</span>
                         <input type="number" name="net_salary" step="0.01" min="0" value="{{ old('net_salary', $employee->net_salary) }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
+                    </label>
+                    <label class="block md:col-span-2">
+                        <span class="text-xs font-semibold text-slate-700">Precio por hora adicional (€)</span>
+                        <input type="number" name="additional_hour_rate" step="0.01" min="0.01" value="{{ old('additional_hour_rate', $employee->additional_hour_rate) }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
+                        <span class="mt-1 block text-xs text-slate-500">Opcional. No modifica el salario. Los pagos ya guardados conservan su precio.</span>
                     </label>
                     @endif
                 </div>

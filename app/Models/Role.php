@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Role extends Model
 {
-    use SoftDeletes;
+    use HasFactory, SoftDeletes;
 
     protected $fillable = [
         'key',
@@ -122,6 +123,11 @@ class Role extends Model
         if (($permission === 'hr.employees.view_salary_store' || $permission === 'hr.employees.view_salary_own')
             && (! empty($permissions['hr.employees.view_gross_salary']) || ! empty($permissions['hr.employees.view_net_salary']))) {
             return true;
+        }
+
+        // Workforce no hereda view/edit/delete/export genéricos. Hace falta la clave concreta.
+        if (str_starts_with($permission, 'hr.workforce_') || str_starts_with($permission, 'settings.workforce_')) {
+            return false;
         }
 
         $parts = explode('.', $permission);

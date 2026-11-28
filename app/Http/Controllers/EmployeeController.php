@@ -10,13 +10,21 @@ use App\Models\JobPosition;
 use App\Models\Role;
 use App\Models\Store;
 use App\Models\User;
+use App\Models\WorkforceContractProfile;
+use App\Models\WorkforceEmployeeContractAssignment;
+use App\Models\WorkforceHourSettlement;
+use App\Services\Workforce\ContractProfileService;
 use App\Support\PrivateDocumentStorage;
 use App\Support\PrivateDocumentStorageException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use setasign\Fpdi\Fpdi;
 use Smalot\PdfParser\Parser as PdfParser;
 
@@ -36,6 +44,13 @@ class EmployeeController extends Controller
         $this->middleware('permission:hr.documents.edit')->only(['updateDocument']);
         $this->middleware('permission:hr.documents.delete')->only(['destroyDocument']);
         $this->middleware('permission:hr.documents.view')->only(['downloadDocument']);
+        $this->middleware('permission:settings.workforce_contract_profiles.edit')->only([
+            'assignContractProfile',
+            'assignContractProfileLegacy',
+            'storeTemporaryContractChange',
+            'cancelTemporaryContractChange',
+            'rescheduleTemporaryContractChange',
+        ]);
     }
 
     public function index(Request $request)
@@ -193,8 +208,12 @@ class EmployeeController extends Controller
         $users = User::with('role')->get();
         $roles = $this->rolesAllowedForNewUser();
         $jobPositions = JobPosition::orderBy('sort_order')->orderBy('name')->get();
+        $contractCtx = $this->contractFormContext();
 
-        return view('employees.create', compact('stores', 'users', 'roles', 'jobPositions'));
+        return view('employees.create', array_merge(
+            compact('stores', 'users', 'roles', 'jobPositions'),
+            $contractCtx
+        ));
     }
 
     public function store(Request $request)
@@ -223,13 +242,14 @@ class EmployeeController extends Controller
                 'iban' => 'nullable|string|max:255',
                 'gross_salary' => 'nullable|numeric|min:0',
                 'net_salary' => 'nullable|numeric|min:0',
+                'additional_hour_rate' => 'nullable|numeric|min:0.01',
                 'shirt_size' => 'nullable|string|max:50',
                 'blazer_size' => 'nullable|string|max:50',
                 'pants_size' => 'nullable|string|max:50',
                 'user_id' => 'nullable|exists:users,id',
                 'store_ids' => 'required|array|min:1',
                 'store_ids.*' => 'exists:stores,id',
-            ], [
+            ] + $this->contractAssignmentRules(), [
                 'full_name.required' => 'El nombre completo es obligatorio.',
                 'dni.required' => 'El DNI es obligatorio.',
                 'job_position_id.required' => 'Selecciona un puesto.',
@@ -238,6 +258,7 @@ class EmployeeController extends Controller
                 'store_ids.required' => 'Debe seleccionar al menos una tienda.',
                 'store_ids.min' => 'Debe seleccionar al menos una tienda.',
                 'store_ids.*.exists' => 'Una o más tiendas seleccionadas no existen. Por favor, recarga la página e intenta de nuevo.',
+                'contract_valid_from.required_with' => 'Indica desde cuándo aplica el perfil de jornada.',
             ]);
 
             // Convertir user_id vacío a null
@@ -251,7 +272,7 @@ class EmployeeController extends Controller
             }
 
             // MySQL no acepta '' en columnas decimal: convertir vacíos a null
-            foreach (['gross_salary', 'net_salary'] as $key) {
+            foreach (['gross_salary', 'net_salary', 'additional_hour_rate'] as $key) {
                 if (isset($validated[$key]) && $validated[$key] === '') {
                     $validated[$key] = null;
                 }
@@ -285,16 +306,32 @@ class EmployeeController extends Controller
 
             $storeIds = $validated['store_ids'];
             unset($validated['store_ids']);
+            $contractPayload = $this->extractContractPayload($validated, $request);
+            unset(
+                $validated['contract_profile_id'],
+                $validated['contract_valid_from'],
+                $validated['use_custom_hours'],
+                $validated['weekly_hours_override'],
+                $validated['contract_touched']
+            );
 
             // Solo permitir salarios si el usuario tiene permiso (en creación solo view_salary_store)
             if (! $user->hasPermission('hr.employees.view_salary_store')) {
-                unset($validated['gross_salary'], $validated['net_salary']);
+                unset($validated['gross_salary'], $validated['net_salary'], $validated['additional_hour_rate']);
             }
 
-            $employee = Employee::create($validated);
-            $employee->stores()->sync($storeIds);
-            $maxSort = (int) Employee::max('sort_order');
-            $employee->update(['sort_order' => $maxSort + 1]);
+            $employee = DB::transaction(function () use ($validated, $storeIds, $contractPayload, $request) {
+                $formHours = isset($validated['hours']) ? (float) $validated['hours'] : null;
+                $validated['hours'] = $this->legacyHoursForSave(null, $contractPayload, $formHours);
+
+                $employee = Employee::create($validated);
+                $employee->stores()->sync($storeIds);
+                $maxSort = (int) Employee::max('sort_order');
+                $employee->update(['sort_order' => $maxSort + 1]);
+                $this->applyContractAssignmentIfNeeded($request->user(), $employee, $contractPayload);
+
+                return $employee->fresh();
+            });
 
             Log::info('Employee created', [
                 'employee_id' => $employee->id,
@@ -303,7 +340,7 @@ class EmployeeController extends Controller
             ]);
 
             return redirect()->route('employees.index')->with('success', 'Empleado creado correctamente.');
-        } catch (\Illuminate\Validation\ValidationException $e) {
+        } catch (ValidationException $e) {
             Log::warning('Employee create validation failed', [
                 'errors' => $e->errors(),
                 'input_store_ids' => $request->input('store_ids'),
@@ -316,9 +353,12 @@ class EmployeeController extends Controller
             $roles = $this->rolesAllowedForNewUser();
             $jobPositions = JobPosition::orderBy('sort_order')->orderBy('name')->get();
             $oldInput = $request->except('password', '_token');
+            $contractCtx = $this->contractFormContext();
 
-            return view('employees.create', compact('stores', 'users', 'roles', 'jobPositions', 'oldInput'))
-                ->withErrors($e->errors());
+            return view('employees.create', array_merge(
+                compact('stores', 'users', 'roles', 'jobPositions', 'oldInput'),
+                $contractCtx
+            ))->withErrors($e->errors());
         } catch (\Exception $e) {
             Log::error('Employee create failed', [
                 'message' => $e->getMessage(),
@@ -330,9 +370,12 @@ class EmployeeController extends Controller
             $roles = $this->rolesAllowedForNewUser();
             $jobPositions = JobPosition::orderBy('sort_order')->orderBy('name')->get();
             $oldInput = $request->except('password', '_token');
+            $contractCtx = $this->contractFormContext();
 
-            return view('employees.create', compact('stores', 'users', 'roles', 'jobPositions', 'oldInput'))
-                ->withErrors(['error' => 'Error al crear el empleado: '.$e->getMessage()]);
+            return view('employees.create', array_merge(
+                compact('stores', 'users', 'roles', 'jobPositions', 'oldInput'),
+                $contractCtx
+            ))->withErrors(['error' => 'Error al crear el empleado: '.$e->getMessage()]);
         }
     }
 
@@ -378,7 +421,425 @@ class EmployeeController extends Controller
         ]);
         $totalStores = Store::count();
 
-        return view('employees.show', compact('employee', 'totalStores'));
+        $contractCtx = $this->contractFormContext($employee);
+
+        return view('employees.show', array_merge(
+            compact('employee', 'totalStores'),
+            $contractCtx
+        ));
+    }
+
+    public function assignContractProfile(Request $request, Employee $employee, ContractProfileService $profiles): RedirectResponse
+    {
+        $this->authorizeEmployeeAccess($employee);
+
+        return $this->storeContractAssignment($request, $employee, $profiles);
+    }
+
+    /**
+     * Ruta antigua de ajustes: redirige el flujo a la ficha del empleado.
+     */
+    public function assignContractProfileLegacy(Request $request, ContractProfileService $profiles): RedirectResponse
+    {
+        $companyId = (int) session('company_id');
+        $data = $request->validate([
+            'employee_id' => ['required', 'integer'],
+            'contract_profile_id' => ['required', 'integer'],
+            'valid_from' => ['required', 'date'],
+            'valid_to' => ['nullable', 'date', 'after_or_equal:valid_from'],
+            'use_custom_hours' => ['nullable', 'boolean'],
+            'weekly_hours_override' => ['nullable', 'numeric', 'min:0', 'max:80'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $employee = Employee::query()->where('company_id', $companyId)->findOrFail((int) $data['employee_id']);
+        $this->authorizeEmployeeAccess($employee);
+
+        return $this->storeContractAssignment($request, $employee, $profiles);
+    }
+
+    private function storeContractAssignment(Request $request, Employee $employee, ContractProfileService $profiles): RedirectResponse
+    {
+        $companyId = (int) (session('company_id') ?? $employee->company_id);
+        abort_unless((int) $employee->company_id === $companyId, 404);
+
+        $data = $request->validate([
+            'contract_profile_id' => ['required', 'integer'],
+            'valid_from' => ['required', 'date'],
+            'valid_to' => ['nullable', 'date', 'after_or_equal:valid_from'],
+            'use_custom_hours' => ['nullable', 'boolean'],
+            'weekly_hours_override' => ['nullable', 'numeric', 'min:0', 'max:80'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $profile = WorkforceContractProfile::query()
+            ->where('company_id', $companyId)
+            ->where('is_active', true)
+            ->findOrFail((int) $data['contract_profile_id']);
+
+        $useCustom = $request->boolean('use_custom_hours')
+            || ($request->filled('weekly_hours_override') && ! $request->has('use_custom_hours'));
+
+        $payload = [
+            'valid_from' => $data['valid_from'],
+            'valid_to' => $data['valid_to'] ?? null,
+            'notes' => $data['notes'] ?? null,
+            'weekly_hours_override' => $useCustom ? ($data['weekly_hours_override'] ?? null) : null,
+        ];
+
+        $profiles->assignToEmployee($request->user(), $employee, $profile, $payload);
+
+        return redirect()
+            ->route('employees.show', $employee)
+            ->with('status', 'Jornada contractual actualizada. El historial anterior se conserva.');
+    }
+
+    public function storeTemporaryContractChange(
+        Request $request,
+        Employee $employee,
+        ContractProfileService $profiles,
+    ): RedirectResponse {
+        $this->authorizeEmployeeAccess($employee);
+        $companyId = (int) (session('company_id') ?? $employee->company_id);
+        abort_unless((int) $employee->company_id === $companyId, 404);
+
+        $data = $request->validate([
+            'temp_contract_profile_id' => ['nullable', 'integer'],
+            'temp_weekly_hours' => ['nullable', 'numeric', 'min:0', 'max:80'],
+            'temp_valid_from' => ['required', 'date'],
+            'temp_valid_to' => ['required', 'date', 'after_or_equal:temp_valid_from'],
+            'temp_reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        if (empty($data['temp_contract_profile_id']) && ! isset($data['temp_weekly_hours'])) {
+            throw ValidationException::withMessages([
+                'temp_weekly_hours' => 'Elige un tipo de jornada o indica las horas semanales temporales.',
+            ]);
+        }
+
+        $result = $profiles->assignTemporaryChange($request->user(), $employee, [
+            'contract_profile_id' => $data['temp_contract_profile_id'] ?? null,
+            'weekly_hours' => $data['temp_weekly_hours'] ?? null,
+            'valid_from' => $data['temp_valid_from'],
+            'valid_to' => $data['temp_valid_to'],
+            'reason' => $data['temp_reason'] ?? null,
+        ]);
+
+        $temp = $result['temporary'];
+        $ret = $result['return'];
+
+        return redirect()
+            ->route('employees.edit', $employee)
+            ->with(
+                'status',
+                'Cambio temporal registrado: '
+                .$temp->valid_from->format('d/m/Y').'–'.$temp->valid_to->format('d/m/Y')
+                .'. Retorno automático el '.$ret->valid_from->format('d/m/Y').'.'
+            );
+    }
+
+    public function cancelTemporaryContractChange(
+        Request $request,
+        Employee $employee,
+        WorkforceEmployeeContractAssignment $assignment,
+        ContractProfileService $profiles,
+    ): RedirectResponse {
+        $this->authorizeEmployeeAccess($employee);
+        abort_unless((int) $assignment->employee_id === (int) $employee->id, 404);
+        abort_unless((int) $assignment->company_id === (int) $employee->company_id, 404);
+
+        $profiles->cancelTemporaryChange($request->user(), $assignment);
+
+        return redirect()
+            ->route('employees.edit', $employee)
+            ->with('status', 'Cambio temporal cancelado. Se restaura la jornada habitual.');
+    }
+
+    public function rescheduleTemporaryContractChange(
+        Request $request,
+        Employee $employee,
+        WorkforceEmployeeContractAssignment $assignment,
+        ContractProfileService $profiles,
+    ): RedirectResponse {
+        $this->authorizeEmployeeAccess($employee);
+        abort_unless((int) $assignment->employee_id === (int) $employee->id, 404);
+        abort_unless((int) $assignment->company_id === (int) $employee->company_id, 404);
+
+        $data = $request->validate([
+            'temp_valid_from' => ['required', 'date'],
+            'temp_valid_to' => ['required', 'date', 'after_or_equal:temp_valid_from'],
+        ]);
+
+        $profiles->rescheduleTemporaryChange($request->user(), $assignment, [
+            'valid_from' => $data['temp_valid_from'],
+            'valid_to' => $data['temp_valid_to'],
+        ]);
+
+        return redirect()
+            ->route('employees.edit', $employee)
+            ->with('status', 'Periodo temporal actualizado.');
+    }
+
+    private function authorizeEmployeeAccess(Employee $employee): void
+    {
+        $user = Auth::user();
+        $canViewStore = $user->hasPermission('hr.employees.view_store');
+        $canViewOwn = $user->hasPermission('hr.employees.view_own');
+        $isOwn = (int) $employee->user_id === (int) $user->id;
+
+        if ($user->isSuperAdmin() || $user->isAdmin()) {
+            return;
+        }
+        if ($isOwn && $canViewOwn) {
+            return;
+        }
+        if ($canViewStore) {
+            $employee->loadMissing('stores');
+            $enforcedStoreId = $user->getEnforcedStoreId();
+            if ($enforcedStoreId === null || ! $employee->stores->contains('id', $enforcedStoreId)) {
+                abort(403, 'No tienes acceso a los datos de este empleado.');
+            }
+
+            return;
+        }
+
+        abort(403, 'No tienes acceso a este empleado.');
+    }
+
+    /**
+     * Precedencia de horas semanales:
+     * 1) Personalización de la asignación vigente
+     * 2) Horas del perfil contractual
+     * 3) Campo employees.hours (ficha / transición)
+     *
+     * @return array{
+     *     contractFeatureEnabled: bool,
+     *     canAssignContract: bool,
+     *     contractProfiles: \Illuminate\Support\Collection,
+     *     currentContract: ?WorkforceEmployeeContractAssignment,
+     *     contractHistory: \Illuminate\Support\Collection,
+     *     effectiveWeeklyHours: ?float,
+     *     hoursOrigin: string
+     * }
+     */
+    private function contractFormContext(?Employee $employee = null): array
+    {
+        $empty = [
+            'contractFeatureEnabled' => false,
+            'canAssignContract' => false,
+            'contractProfiles' => collect(),
+            'currentContract' => null,
+            'contractHistory' => collect(),
+            'effectiveWeeklyHours' => $employee?->hours !== null ? (float) $employee->hours : null,
+            'hoursOrigin' => 'ficha',
+        ];
+
+        if (! Schema::hasTable('workforce_contract_profiles')
+            || ! Schema::hasTable('workforce_employee_contract_assignments')) {
+            return $empty;
+        }
+
+        $user = Auth::user();
+        $companyId = (int) (session('company_id') ?? $employee?->company_id ?? 0);
+        if ($companyId <= 0) {
+            return $empty;
+        }
+
+        $canAssign = $user?->hasPermission('settings.workforce_contract_profiles.edit') ?? false;
+        $canView = $canAssign
+            || ($user?->hasPermission('settings.workforce_contract_profiles.view') ?? false);
+
+        $profiles = WorkforceContractProfile::query()
+            ->where('company_id', $companyId)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+
+        if ($employee) {
+            $employee->loadMissing('stores');
+            $storeIds = $employee->stores->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $profiles = $profiles->filter(function (WorkforceContractProfile $profile) use ($storeIds) {
+                return $profile->store_id === null || in_array((int) $profile->store_id, $storeIds, true);
+            })->values();
+        }
+
+        $svc = app(ContractProfileService::class);
+        $current = $employee ? $svc->resolveForEmployee($employee) : null;
+        $history = $employee
+            ? WorkforceEmployeeContractAssignment::query()
+                ->with(['profile', 'creator'])
+                ->where('employee_id', $employee->id)
+                ->orderByDesc('valid_from')
+                ->limit(25)
+                ->get()
+            : collect();
+
+        $effective = $employee ? $svc->weeklyHoursFor($employee) : null;
+        $origin = 'ficha';
+        if ($current?->weekly_hours_override !== null) {
+            $origin = 'personalizadas';
+        } elseif ($current?->profile?->weekly_hours !== null) {
+            $origin = 'perfil';
+        }
+
+        return [
+            'contractFeatureEnabled' => $canView || $profiles->isNotEmpty() || $current !== null,
+            'canAssignContract' => $canAssign,
+            'contractProfiles' => $profiles,
+            'currentContract' => $current,
+            'contractHistory' => $history,
+            'effectiveWeeklyHours' => $effective,
+            'hoursOrigin' => $origin,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function contractAssignmentRules(): array
+    {
+        if (! Schema::hasTable('workforce_contract_profiles')) {
+            return [];
+        }
+
+        return [
+            'contract_profile_id' => ['nullable', 'integer'],
+            'contract_valid_from' => ['nullable', 'date'],
+            'use_custom_hours' => ['nullable', 'boolean'],
+            'weekly_hours_override' => ['nullable', 'numeric', 'min:0', 'max:80'],
+            'contract_touched' => ['nullable', 'boolean'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $validated
+     * @return array{
+     *     touched: bool,
+     *     contract_profile_id: ?int,
+     *     valid_from: ?string,
+     *     use_custom_hours: bool,
+     *     hours: ?float
+     * }
+     */
+    private function extractContractPayload(array $validated, Request $request): array
+    {
+        $profileId = ! empty($validated['contract_profile_id'])
+            ? (int) $validated['contract_profile_id']
+            : null;
+
+        return [
+            // create: touched por defecto; edit: solo si el usuario modificó la jornada
+            'touched' => $request->boolean('contract_touched', ! $request->routeIs('employees.update')),
+            'contract_profile_id' => $profileId,
+            'valid_from' => $validated['contract_valid_from'] ?? null,
+            'use_custom_hours' => $request->boolean('use_custom_hours'),
+            'hours' => isset($validated['hours']) ? (float) $validated['hours'] : null,
+        ];
+    }
+
+    /**
+     * Compatibilidad employees.hours (sin sincronización silenciosa desde el perfil):
+     * - Jornada manual o excepción explícita → se escribe el valor del formulario.
+     * - Perfil sin excepción / sin cambio de jornada → se conserva el valor existente.
+     * Workforce usa ContractProfileService::weeklyHoursFor() como fuente efectiva.
+     *
+     * @param  array{touched: bool, contract_profile_id: ?int, valid_from: ?string, use_custom_hours: bool, hours: ?float}  $payload
+     */
+    private function legacyHoursForSave(?Employee $employee, array $payload, ?float $formHours): float
+    {
+        $existing = (float) ($employee?->hours ?? 0);
+
+        if (! ($payload['touched'] ?? false)) {
+            return $employee?->hours !== null ? $existing : ($formHours ?? 0);
+        }
+
+        $profileId = $payload['contract_profile_id'] ?? null;
+        $useCustom = (bool) ($payload['use_custom_hours'] ?? false);
+
+        // Manual o excepción: el usuario ha introducido las horas expresamente.
+        if (! $profileId || $useCustom) {
+            return $formHours ?? $existing;
+        }
+
+        // Perfil sin excepción: no reescribir employees.hours en silencio.
+        return $employee?->hours !== null ? $existing : ($formHours ?? 0);
+    }
+
+    /**
+     * @param  array{touched: bool, contract_profile_id: ?int, valid_from: ?string, use_custom_hours: bool, hours: ?float}  $payload
+     */
+    private function applyContractAssignmentIfNeeded(User $actor, Employee $employee, array $payload): void
+    {
+        if (! ($payload['touched'] ?? false)) {
+            return;
+        }
+
+        if (! Schema::hasTable('workforce_contract_profiles')
+            || ! Schema::hasTable('workforce_employee_contract_assignments')) {
+            return;
+        }
+
+        if (! $actor->hasPermission('settings.workforce_contract_profiles.edit')) {
+            return;
+        }
+
+        $svc = app(ContractProfileService::class);
+        $current = $svc->resolveForEmployee($employee);
+        $profileId = $payload['contract_profile_id'] ?? null;
+        $validFrom = $payload['valid_from'] ?? null;
+        $useCustom = (bool) ($payload['use_custom_hours'] ?? false);
+        $customHours = $useCustom ? ($payload['hours'] ?? null) : null;
+
+        // Paso a jornada manual: cerrar asignación vigente sin crear perfil.
+        if (! $profileId) {
+            if (! $current) {
+                return;
+            }
+            if (! $validFrom) {
+                throw ValidationException::withMessages([
+                    'contract_valid_from' => 'Indica la fecha de aplicación del cambio a jornada manual.',
+                ]);
+            }
+            $from = \Carbon\CarbonImmutable::parse($validFrom)->startOfDay();
+            if ($current->valid_from && $from->lte(\Carbon\CarbonImmutable::parse($current->valid_from->toDateString()))) {
+                throw ValidationException::withMessages([
+                    'contract_valid_from' => 'La fecha de aplicación debe ser posterior al inicio de la jornada actual.',
+                ]);
+            }
+            $current->valid_to = $from->subDay()->toDateString();
+            $current->save();
+
+            return;
+        }
+
+        if (! $validFrom) {
+            throw ValidationException::withMessages([
+                'contract_valid_from' => 'Indica la fecha de aplicación de esta jornada.',
+            ]);
+        }
+
+        $profile = WorkforceContractProfile::query()
+            ->where('company_id', $employee->company_id)
+            ->where('is_active', true)
+            ->findOrFail($profileId);
+
+        $sameProfile = $current
+            && (int) $current->contract_profile_id === (int) $profile->id
+            && $current->valid_from?->toDateString() === $validFrom
+            && (
+                ($useCustom && $current->weekly_hours_override !== null
+                    && abs((float) $current->weekly_hours_override - (float) $customHours) < 0.001)
+                || (! $useCustom && $current->weekly_hours_override === null)
+            );
+
+        if ($sameProfile) {
+            return;
+        }
+
+        $svc->assignToEmployee($actor, $employee, $profile, [
+            'valid_from' => $validFrom,
+            'weekly_hours_override' => $customHours,
+        ]);
     }
 
     public function edit(Employee $employee)
@@ -400,8 +861,12 @@ class EmployeeController extends Controller
         $roles = $this->rolesAllowedForNewUser();
         $employee->load('stores');
         $jobPositions = JobPosition::orderBy('sort_order')->orderBy('name')->get();
+        $contractCtx = $this->contractFormContext($employee);
 
-        return view('employees.edit', compact('employee', 'stores', 'users', 'roles', 'jobPositions'));
+        return view('employees.edit', array_merge(
+            compact('employee', 'stores', 'users', 'roles', 'jobPositions'),
+            $contractCtx
+        ));
     }
 
     public function update(Request $request, Employee $employee)
@@ -437,13 +902,14 @@ class EmployeeController extends Controller
                 'iban' => 'nullable|string|max:255',
                 'gross_salary' => 'nullable|numeric|min:0',
                 'net_salary' => 'nullable|numeric|min:0',
+                'additional_hour_rate' => 'nullable|numeric|min:0.01',
                 'shirt_size' => 'nullable|string|max:50',
                 'blazer_size' => 'nullable|string|max:50',
                 'pants_size' => 'nullable|string|max:50',
                 'user_id' => 'nullable|exists:users,id',
                 'store_ids' => 'required|array|min:1',
                 'store_ids.*' => 'exists:stores,id',
-            ];
+            ] + $this->contractAssignmentRules();
             if ($hasJobCatalog) {
                 $rules['job_position_id'] = [
                     'required',
@@ -463,6 +929,7 @@ class EmployeeController extends Controller
                 'store_ids.required' => 'Debe seleccionar al menos una tienda.',
                 'store_ids.min' => 'Debe seleccionar al menos una tienda.',
                 'store_ids.*.exists' => 'Una o más tiendas seleccionadas no existen. Por favor, recarga la página e intenta de nuevo.',
+                'contract_valid_from.required_with' => 'Indica desde cuándo aplica el perfil de jornada.',
             ]);
 
             // Convertir user_id vacío a null
@@ -476,7 +943,7 @@ class EmployeeController extends Controller
             }
 
             // MySQL no acepta '' en columnas decimal: convertir vacíos a null
-            foreach (['gross_salary', 'net_salary'] as $key) {
+            foreach (['gross_salary', 'net_salary', 'additional_hour_rate'] as $key) {
                 if (isset($validated[$key]) && $validated[$key] === '') {
                     $validated[$key] = null;
                 }
@@ -508,16 +975,31 @@ class EmployeeController extends Controller
             $canSetSalary = $user->hasPermission('hr.employees.view_salary_store')
                 || ($user->hasPermission('hr.employees.view_salary_own') && $employee->user_id === $user->id);
             if (! $canSetSalary) {
-                unset($validated['gross_salary'], $validated['net_salary']);
+                unset($validated['gross_salary'], $validated['net_salary'], $validated['additional_hour_rate']);
             }
 
             $storeIds = $validated['store_ids'];
             unset($validated['store_ids']);
-            $employee->update($validated);
-            $employee->stores()->sync($storeIds);
+            $contractPayload = $this->extractContractPayload($validated, $request);
+            unset(
+                $validated['contract_profile_id'],
+                $validated['contract_valid_from'],
+                $validated['use_custom_hours'],
+                $validated['weekly_hours_override'],
+                $validated['contract_touched']
+            );
+
+            DB::transaction(function () use ($employee, $validated, $storeIds, $contractPayload, $request) {
+                $formHours = isset($validated['hours']) ? (float) $validated['hours'] : null;
+                $validated['hours'] = $this->legacyHoursForSave($employee, $contractPayload, $formHours);
+
+                $employee->update($validated);
+                $employee->stores()->sync($storeIds);
+                $this->applyContractAssignmentIfNeeded($request->user(), $employee->fresh(), $contractPayload);
+            });
 
             return redirect()->route('employees.index')->with('success', 'Empleado actualizado correctamente.');
-        } catch (\Illuminate\Validation\ValidationException $e) {
+        } catch (ValidationException $e) {
             return redirect()->back()
                 ->withErrors($e->errors())
                 ->withInput();
@@ -647,6 +1129,13 @@ class EmployeeController extends Controller
             if ($enforcedStoreId !== null && ! $employee->stores->contains('id', $enforcedStoreId)) {
                 abort(403, 'No tienes acceso a este empleado.');
             }
+        }
+
+        if (Schema::hasTable('workforce_hour_settlements')
+            && WorkforceHourSettlement::withoutGlobalScopes()->where('employee_id', $employee->id)->exists()) {
+            return redirect()
+                ->route('employees.index', ['archived' => 1])
+                ->with('error', 'No se puede eliminar definitivamente: esta empleada tiene liquidaciones de horas. El historial de pago se conserva.');
         }
 
         // Desvincular usuario (si existe) para no dejar referencias rotas.

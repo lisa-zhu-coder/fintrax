@@ -16,7 +16,6 @@
         <div class="flex items-center justify-between flex-wrap gap-4">
             <div>
                 <h1 class="text-lg font-semibold">Empleados</h1>
-                <p class="text-sm text-slate-500">Gestiona la información de todos los empleados</p>
                 <div class="mt-2 flex gap-1">
                     <a href="{{ route('employees.index', array_filter(['position' => request('position'), 'store_id' => request('store_id')])) }}" class="rounded-lg px-3 py-1.5 text-sm font-medium {{ !($showArchived ?? false) ? 'bg-brand-100 text-brand-800' : 'text-slate-600 hover:bg-slate-100' }}">Activos</a>
                     <a href="{{ route('employees.index', array_merge(['archived' => 1], array_filter(['position' => request('position'), 'store_id' => request('store_id')]))) }}" class="rounded-lg px-3 py-1.5 text-sm font-medium {{ $showArchived ?? false ? 'bg-slate-200 text-slate-800' : 'text-slate-600 hover:bg-slate-100' }}">Archivados</a>

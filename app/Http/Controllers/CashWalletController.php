@@ -33,10 +33,10 @@ class CashWalletController extends Controller
     }
 
     /**
-     * Calcular el saldo de una cartera
-     * Usa la misma lógica que el historial para garantizar consistencia
+     * Saldo de la cartera: retiros menos gastos y traspasos, más las entradas desde banco.
+     * Es el mismo cálculo que el historial. No cambia las reglas de caja.
      */
-    private function calculateBalance(CashWallet $wallet): float
+    public function calculateBalance(CashWallet $wallet): float
     {
         // Obtener retiros de efectivo (entradas)
         $withdrawalsList = CashWithdrawal::where('cash_wallet_id', $wallet->id)->get();

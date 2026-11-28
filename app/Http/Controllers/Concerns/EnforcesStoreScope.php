@@ -46,7 +46,18 @@ trait EnforcesStoreScope
             } else {
                 $query->whereIn($column, $allowed);
             }
+
+            return $query;
         }
+
+        // Admin / Super Admin: allowed vacío = todas las tiendas; sí se respeta store_id del request.
+        if ($requestStoreId !== null && $requestStoreId !== 0) {
+            if (!$user->canAccessStore($requestStoreId)) {
+                abort(403, 'No tienes acceso a los datos de esta tienda.');
+            }
+            $query->where($column, $requestStoreId);
+        }
+
         return $query;
     }
 

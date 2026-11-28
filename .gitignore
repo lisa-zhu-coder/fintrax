@@ -55,6 +55,8 @@ yarn-debug.log
 .DS_Store
 Thumbs.db
 
-# Base de datos local (opcional; descomenta si usas SQLite en desarrollo)
-# *.sqlite
-# *.sqlite-journal
+# Base de datos local. No versionar el SQLite de desarrollo.
+*.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal

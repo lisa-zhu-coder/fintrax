@@ -48,19 +48,12 @@ class RoleController extends Controller
             'key.regex' => 'La clave solo puede contener letras minúsculas, números y guiones bajos.',
         ]);
 
-        $allKeys = PermissionDefinitions::allKeys();
-        $permissions = $request->input('permissions', []);
-        $newPermissions = [];
-        foreach ($allKeys as $key) {
-            $newPermissions[$key] = !empty($permissions[$key]);
-        }
-
         Role::create([
             'key' => $validated['key'],
             'name' => $validated['name'],
             'description' => $validated['description'] ?? null,
             'level' => (int) $validated['level'],
-            'permissions' => $newPermissions,
+            'permissions' => $this->permissionsFromRequest($request),
         ]);
 
         return redirect()->route('roles.index')->with('success', 'Rol creado correctamente.');
@@ -97,15 +90,12 @@ class RoleController extends Controller
             'permissions.*' => 'nullable',
         ]);
 
-        $allKeys = PermissionDefinitions::allKeys();
-        $permissions = $request->input('permissions', []);
-        $newPermissions = [];
-        foreach ($allKeys as $key) {
-            $newPermissions[$key] = !empty($permissions[$key]);
-        }
-
         $companyId = session('company_id');
-        
+        $previous = $companyId
+            ? $role->getEffectivePermissions((int) $companyId)
+            : ($role->permissions ?? []);
+        $newPermissions = $this->permissionsFromRequest($request, is_array($previous) ? $previous : []);
+
         if ($companyId) {
             // Guardar permisos en company_role_permissions (solo afecta a esta empresa)
             CompanyRolePermission::updateOrCreate(
@@ -147,5 +137,39 @@ class RoleController extends Controller
             ->delete();
 
         return redirect()->route('roles.edit', $role)->with('success', 'Permisos restaurados a los valores por defecto del rol.');
+    }
+
+    /**
+     * Las casillas visibles se guardan tal como vienen. Las claves ocultas y las
+     * que el catálogo ya no muestra se conservan para no borrarlas al reagrupar.
+     *
+     * @param  array<string, mixed>  $previous
+     * @return array<string, bool>
+     */
+    private function permissionsFromRequest(Request $request, array $previous = []): array
+    {
+        $submitted = $request->input('permissions', []);
+        if (! is_array($submitted)) {
+            $submitted = [];
+        }
+        $preserved = array_fill_keys(PermissionDefinitions::preservedKeys(), true);
+        $permissions = [];
+
+        foreach (PermissionDefinitions::allKeys() as $key) {
+            if (isset($preserved[$key])) {
+                $permissions[$key] = ! empty($previous[$key]);
+                continue;
+            }
+            $permissions[$key] = ! empty($submitted[$key]);
+        }
+
+        foreach ($previous as $key => $value) {
+            if (! is_string($key) || array_key_exists($key, $permissions)) {
+                continue;
+            }
+            $permissions[$key] = (bool) $value;
+        }
+
+        return $permissions;
     }
 }

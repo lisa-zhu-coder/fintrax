@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "statuses": ["none", "working", "on_break", "closed"],
+  "intents": ["arrival", "departure", "departure_break", "departure_end"],
+  "event_types": ["clock_in", "break_start", "break_end", "clock_out"],
+  "cases": [
+    {
+      "id": "arrival_from_none",
+      "status": "none",
+      "intent": "arrival",
+      "expect": { "ok": true, "event_type": "clock_in", "next_status": "working", "opens_new_workday": true }
+    },
+    {
+      "id": "arrival_while_working",
+      "status": "working",
+      "intent": "arrival",
+      "expect": { "ok": false, "error_code": "duplicate_clock_in" }
+    },
+    {
+      "id": "arrival_on_break",
+      "status": "on_break",
+      "intent": "arrival",
+      "expect": { "ok": true, "event_type": "break_end", "next_status": "working" }
+    },
+    {
+      "id": "arrival_after_closed_opens_new",
+      "status": "closed",
+      "intent": "arrival",
+      "expect": { "ok": true, "event_type": "clock_in", "next_status": "working", "opens_new_workday": true }
+    },
+    {
+      "id": "departure_without_open",
+      "status": "none",
+      "intent": "departure",
+      "expect": { "ok": false, "error_code": "clock_out_without_open" }
+    },
+    {
+      "id": "departure_while_working_choice",
+      "status": "working",
+      "intent": "departure",
+      "expect": { "ok": false, "requires_choice": true, "error_code": "choice_required" }
+    },
+    {
+      "id": "departure_break",
+      "status": "working",
+      "intent": "departure_break",
+      "expect": { "ok": true, "event_type": "break_start", "next_status": "on_break" }
+    },
+    {
+      "id": "departure_end",
+      "status": "working",
+      "intent": "departure_end",
+      "expect": { "ok": true, "event_type": "clock_out", "next_status": "closed", "closes_workday": true }
+    },
+    {
+      "id": "departure_on_break_blocked",
+      "status": "on_break",
+      "intent": "departure",
+      "expect": { "ok": false, "error_code": "must_return_from_break" }
+    },
+    {
+      "id": "departure_end_on_break_blocked",
+      "status": "on_break",
+      "intent": "departure_end",
+      "expect": { "ok": false, "error_code": "must_return_from_break" }
+    },
+    {
+      "id": "apply_clock_in_from_none",
+      "mode": "applyEvent",
+      "status": "none",
+      "event_type": "clock_in",
+      "expect": { "ok": true, "event_type": "clock_in", "next_status": "working", "opens_new_workday": true }
+    },
+    {
+      "id": "apply_duplicate_clock_in",
+      "mode": "applyEvent",
+      "status": "working",
+      "event_type": "clock_in",
+      "expect": { "ok": false, "error_code": "duplicate_clock_in" }
+    }
+  ]
+}

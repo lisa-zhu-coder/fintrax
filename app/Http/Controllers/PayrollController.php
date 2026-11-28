@@ -598,13 +598,35 @@ class PayrollController extends Controller
 
     private function locatePayrollPdfPath(Payroll $payroll): ?string
     {
+        $disk = Storage::disk('local');
         foreach ($this->payrollPathCandidates($payroll) as $candidate) {
+            $normalized = str_replace('\\', '/', $candidate);
+            $isAbsolute = $normalized !== '' && ($normalized[0] === '/' || preg_match('/^[A-Za-z]:\//', $normalized));
+            if (! $isAbsolute) {
+                $relative = ltrim($normalized, '/');
+                if ($relative !== '' && $disk->exists($relative)) {
+                    $fromDisk = $disk->path($relative);
+                    if (is_file($fromDisk) && is_readable($fromDisk)) {
+                        $this->rememberPayrollPath($payroll, $fromDisk);
+
+                        return $fromDisk;
+                    }
+                }
+            }
+
             $absolute = $this->absolutePathIfReadable($candidate);
             if ($absolute !== null) {
                 $this->rememberPayrollPath($payroll, $absolute);
 
                 return $absolute;
             }
+        }
+
+        $matched = $this->matchEmployeePayrollFile($payroll);
+        if ($matched !== null) {
+            $this->rememberPayrollPath($payroll, $matched);
+
+            return $matched;
         }
 
         $targetKey = $this->payrollNameKey($payroll->file_name);
@@ -674,6 +696,9 @@ class PayrollController extends Controller
         if ($raw !== '') {
             $candidates[] = $raw;
         }
+        if (preg_match('~(payrolls/\d+/[^/?#]+\.pdf)$~i', $raw, $matches)) {
+            $candidates[] = $matches[1];
+        }
         if ($payroll->employee_id && $payroll->file_name) {
             $safe = $this->sanitizePayrollStorageFileName($payroll->file_name);
             $base = basename(str_replace('\\', '/', $payroll->file_name));
@@ -689,7 +714,10 @@ class PayrollController extends Controller
      */
     private function payrollStorageRoots(): array
     {
+        $diskRoot = config('filesystems.disks.local.root');
+
         return array_values(array_unique(array_filter([
+            is_string($diskRoot) ? $diskRoot : null,
             storage_path('app'),
             storage_path('app/private'),
             storage_path('app/public'),
@@ -747,12 +775,104 @@ class PayrollController extends Controller
             return is_string($content) ? $content : '';
         }
 
+        return $this->readStoredPayrollPdf($payroll);
+    }
+
+    private function readStoredPayrollPdf(Payroll $payroll): string
+    {
         $stored = Payroll::withTrashed()->whereKey($payroll->id)->value('base64_content');
-        if (is_string($stored) && str_starts_with($stored, '%PDF')) {
+        if (is_resource($stored)) {
+            $stored = stream_get_contents($stored) ?: '';
+        }
+        if (! is_string($stored) || trim($stored) === '') {
+            return '';
+        }
+        if (str_starts_with($stored, '%PDF')) {
             return $stored;
         }
 
-        return $this->decodePayrollBase64(is_string($stored) ? $stored : null);
+        $decoded = $this->decodePayrollBase64($stored);
+
+        return str_starts_with($decoded, '%PDF') ? $decoded : '';
+    }
+
+    private function matchEmployeePayrollFile(Payroll $payroll): ?string
+    {
+        $files = $this->employeePayrollFiles($payroll);
+        if ($files === []) {
+            return null;
+        }
+
+        $targetKey = $this->payrollNameKey($payroll->file_name);
+        $monthKey = $this->payrollNameKey($this->spanishMonth((int) $payroll->month));
+        $year = (string) ($payroll->year ?? '');
+        $scored = [];
+        foreach ($files as $path) {
+            $key = $this->payrollNameKey(basename($path));
+            $score = 0;
+            if ($targetKey !== '' && $key === $targetKey) {
+                $score = 100;
+            } elseif ($targetKey !== '' && strlen($targetKey) >= 8 && (str_contains($key, $targetKey) || str_contains($targetKey, $key))) {
+                $score = 80;
+            } elseif ($year !== '' && $monthKey !== '' && str_contains($key, $year) && str_contains($key, $monthKey)) {
+                $score = 70;
+            }
+            if ($score > 0) {
+                $scored[$score][] = $path;
+            }
+        }
+
+        foreach ([100, 80, 70] as $score) {
+            $paths = $scored[$score] ?? [];
+            if (count($paths) === 1) {
+                return $paths[0];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function employeePayrollFiles(Payroll $payroll): array
+    {
+        if (! $payroll->employee_id) {
+            return [];
+        }
+
+        $found = [];
+        $relativeDir = 'payrolls/'.$payroll->employee_id;
+        $disk = Storage::disk('local');
+        if ($disk->exists($relativeDir)) {
+            foreach ($disk->files($relativeDir) as $relative) {
+                if (! str_ends_with(strtolower($relative), '.pdf')) {
+                    continue;
+                }
+                $path = $disk->path($relative);
+                if (is_file($path) && is_readable($path)) {
+                    $found[$path] = $path;
+                }
+            }
+        }
+
+        foreach ($this->payrollStorageRoots() as $root) {
+            $dir = $root.DIRECTORY_SEPARATOR.'payrolls'.DIRECTORY_SEPARATOR.$payroll->employee_id;
+            if (! is_dir($dir)) {
+                continue;
+            }
+            foreach (scandir($dir) ?: [] as $entry) {
+                if (! str_ends_with(strtolower($entry), '.pdf')) {
+                    continue;
+                }
+                $path = $dir.DIRECTORY_SEPARATOR.$entry;
+                if (is_file($path) && is_readable($path)) {
+                    $found[$path] = $path;
+                }
+            }
+        }
+
+        return array_values($found);
     }
 
     private function decodePayrollBase64(?string $base64): string

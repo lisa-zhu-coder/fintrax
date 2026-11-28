@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="Fintrax">
+  <rect width="192" height="192" rx="40" fill="#25AD9F"/>
+  <path d="M48 120 V72 h28 a22 22 0 0 1 0 44 H72 v4 h32 v16 H48zm24-28 h4 a8 8 0 0 0 0-16 h-4 v16z" fill="#224D5F"/>
+  <circle cx="132" cy="96" r="28" fill="none" stroke="#ffffff" stroke-width="10"/>
+  <path d="M132 80 v18 l12 8" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

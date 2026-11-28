@@ -25,8 +25,23 @@ class Kernel extends HttpKernel
         ],
     ];
 
+    protected $middlewarePriority = [
+        \App\Http\Middleware\PreventPortalResponseCaching::class,
+        \Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests::class,
+        \Illuminate\Cookie\Middleware\EncryptCookies::class,
+        \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+        \Illuminate\Session\Middleware\StartSession::class,
+        \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+        \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
+        \Illuminate\Routing\Middleware\ThrottleRequests::class,
+        \Illuminate\Routing\Middleware\ThrottleRequestsWithRedis::class,
+        \Illuminate\Contracts\Session\Middleware\AuthenticatesSessions::class,
+        \Illuminate\Routing\Middleware\SubstituteBindings::class,
+        \Illuminate\Auth\Middleware\Authorize::class,
+    ];
+
     protected $middlewareAliases = [
-        'auth' => \Illuminate\Auth\Middleware\Authenticate::class,
+        'auth' => \App\Http\Middleware\Authenticate::class,
         'auth.basic' => \Illuminate\Auth\Middleware\AuthenticateWithBasicAuth::class,
         'cache.headers' => \Illuminate\Http\Middleware\SetCacheHeaders::class,
         'can' => \Illuminate\Auth\Middleware\Authorize::class,
@@ -41,5 +56,9 @@ class Kernel extends HttpKernel
         'active.user' => \App\Http\Middleware\EnsureUserIsActive::class,
         'rings.enabled' => \App\Http\Middleware\EnsureRingsInventoryEnabled::class,
         'workforce.device' => \App\Http\Middleware\AuthenticateWorkforceDevice::class,
+        'deny.portal' => \App\Http\Middleware\DenyPortalEmployee::class,
+        'portal.employee' => \App\Http\Middleware\EnsurePortalEmployee::class,
+        'portal.password' => \App\Http\Middleware\EnsurePortalPasswordIsCurrent::class,
+        'portal.nocache' => \App\Http\Middleware\PreventPortalResponseCaching::class,
     ];
 }

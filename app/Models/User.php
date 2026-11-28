@@ -20,6 +20,7 @@ class User extends Authenticatable
         'role_id',
         'store_id',
         'is_active',
+        'must_change_password',
     ];
 
     /**
@@ -39,6 +40,7 @@ class User extends Authenticatable
     protected $casts = [
         'password' => 'hashed',
         'is_active' => 'boolean',
+        'must_change_password' => 'boolean',
     ];
 
     /**
@@ -129,8 +131,17 @@ class User extends Authenticatable
         return $role ? (int) $role->id : null;
     }
 
+    public function isPortalEmployee(): bool
+    {
+        return $this->role && $this->role->key === 'portal_employee';
+    }
+
     public function hasPermission(string $permission): bool
     {
+        if ($this->isPortalEmployee()) {
+            return false;
+        }
+
         $role = $this->getEffectiveRole();
         if (! $role) {
             return false;

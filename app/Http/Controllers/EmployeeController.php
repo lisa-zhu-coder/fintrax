@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Concerns\EnforcesStoreScope;
 use App\Http\Controllers\Concerns\SyncsStoresFromBusinesses;
 use App\Models\Employee;
+use App\Portal\LinkedAccountGuard;
 use App\Models\EmployeeDocument;
 use App\Models\JobPosition;
 use App\Models\Role;
@@ -1088,13 +1089,16 @@ class EmployeeController extends Controller
                 abort(403, 'No tienes acceso a los datos de este empleado.');
             }
         }
-        if ($employee->user_id) {
-            User::where('id', $employee->user_id)->update(['is_active' => false]);
-        }
+        $account = app(LinkedAccountGuard::class)->archive($employee);
 
         $employee->delete();
 
-        return redirect()->route('employees.index')->with('success', 'Empleado archivado correctamente. Puedes verlo y restaurarlo en la lista de archivados.');
+        $message = 'Empleado archivado correctamente. Puedes verlo y restaurarlo en la lista de archivados.';
+        if ($account === 'kept') {
+            $message .= ' Su cuenta de acceso se mantiene activa porque sigue autorizada fuera de esta ficha.';
+        }
+
+        return redirect()->route('employees.index')->with('success', $message);
     }
 
     public function restore(int|string $id)
@@ -1109,9 +1113,7 @@ class EmployeeController extends Controller
         }
         $employee->restore();
 
-        if ($employee->user_id) {
-            User::where('id', $employee->user_id)->update(['is_active' => true]);
-        }
+        app(LinkedAccountGuard::class)->restore($employee);
 
         return redirect()->route('employees.index', ['archived' => 1])->with('success', 'Empleado restaurado correctamente.');
     }
@@ -1138,7 +1140,8 @@ class EmployeeController extends Controller
                 ->with('error', 'No se puede eliminar definitivamente: esta empleada tiene liquidaciones de horas. El historial de pago se conserva.');
         }
 
-        // Desvincular usuario (si existe) para no dejar referencias rotas.
+        app(LinkedAccountGuard::class)->sealExclusiveAccount($employee);
+
         if ($employee->user_id) {
             $employee->user_id = null;
             $employee->saveQuietly();

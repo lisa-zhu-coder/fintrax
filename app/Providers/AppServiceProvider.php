@@ -39,6 +39,10 @@ class AppServiceProvider extends ServiceProvider
         // Compartir nombre de empresa con todas las vistas (para el sidebar, debajo de Fintrax)
         // Usa View Composer para obtener el nombre de la empresa activa desde la sesión
         View::composer('*', function ($view) {
+            if (str_starts_with($view->name(), 'portal.') || str_starts_with($view->name(), 'mail.portal-')) {
+                return;
+            }
+
             $companyId = session('company_id');
             $companyName = null;
             $company = null;

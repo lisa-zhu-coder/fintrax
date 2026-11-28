@@ -46,6 +46,8 @@
     </div>
     @endif
 
+    @include('employees._portal_access', ['employee' => $employee])
+
     <div class="rounded-2xl bg-white p-6 shadow-soft ring-1 ring-slate-100">
         <div class="space-y-6">
             <!-- Información Personal -->

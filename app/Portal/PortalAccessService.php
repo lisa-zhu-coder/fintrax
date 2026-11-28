@@ -1,0 +1,439 @@
+<?php
+
+namespace App\Portal;
+
+use App\Mail\PortalAccessLinkMail;
+use App\Models\Employee;
+use App\Models\PortalAccessToken;
+use App\Models\Role;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class PortalAccessService
+{
+    public function activate(Employee $employee, User $actor): PortalActivationResult
+    {
+        $this->assertCanManage($actor);
+        $this->assertEmployeeCanBeActivated($employee, $actor);
+
+        $email = $this->normalizedEmail($employee->email);
+        if ($employee->email !== null && trim((string) $employee->email) !== '' && $email === null) {
+            throw ValidationException::withMessages([
+                'portal' => 'El correo de la ficha no es válido. Corrígelo antes de activar el portal.',
+            ]);
+        }
+
+        if ($employee->user_id) {
+            $linked = $this->existingAccount($employee);
+            if (! $linked->isPortalEmployee()) {
+                return new PortalActivationResult('existing', $linked->username);
+            }
+        }
+
+        $temporaryPassword = $email === null ? Str::password(20) : null;
+
+        $result = DB::transaction(function () use ($employee, $actor, $email, $temporaryPassword) {
+            $user = $this->portalUserFor($employee, $email, $temporaryPassword);
+            $employee->user_id = $user->id;
+            $employee->save();
+
+            if ($email !== null) {
+                $link = $this->issueLink($user, $employee, $actor, PortalAccessToken::PURPOSE_INVITE);
+
+                return [
+                    'channel' => 'email',
+                    'username' => $user->username,
+                    'email' => $email,
+                    'url' => $link['url'],
+                    'expires' => $link['expires'],
+                ];
+            }
+
+            $this->consumeOpenTokens($user);
+            $user->password = $temporaryPassword;
+            $user->must_change_password = true;
+            $user->email = null;
+            $user->save();
+
+            return [
+                'channel' => 'temporary',
+                'username' => $user->username,
+            ];
+        });
+
+        if ($result['channel'] === 'email') {
+            try {
+                Mail::to($result['email'])->send(new PortalAccessLinkMail(
+                    employeeName: $employee->full_name,
+                    username: $result['username'],
+                    url: $result['url'],
+                    expiresAtLabel: $result['expires']->locale('es')->isoFormat('D MMM YYYY HH:mm'),
+                    purpose: PortalAccessToken::PURPOSE_INVITE,
+                ));
+            } catch (\Throwable $e) {
+                throw ValidationException::withMessages([
+                    'portal' => 'No se pudo enviar el correo. Puedes intentarlo de nuevo.',
+                ]);
+            }
+
+            return new PortalActivationResult('email', $result['username'], null, $this->maskEmail($result['email']));
+        }
+
+        return new PortalActivationResult('temporary', $result['username'], $temporaryPassword);
+    }
+
+    public function sendRecovery(string $email): void
+    {
+        $normalized = $this->normalizedEmail($email);
+        if ($normalized === null) {
+            return;
+        }
+
+        $users = User::query()
+            ->whereRaw('LOWER(email) = ?', [$normalized])
+            ->get()
+            ->filter(fn (User $user) => $user->isActiveAccount())
+            ->values();
+
+        if ($users->count() !== 1) {
+            return;
+        }
+
+        /** @var User $user */
+        $user = $users->first();
+
+        try {
+            $employee = app(PortalIdentity::class)->resolve($user);
+        } catch (PortalIdentityException) {
+            return;
+        }
+
+        $link = $this->issueLink($user, $employee, null, PortalAccessToken::PURPOSE_RECOVERY);
+
+        Mail::to($normalized)->send(new PortalAccessLinkMail(
+            employeeName: $employee->full_name,
+            username: $user->username,
+            url: $link['url'],
+            expiresAtLabel: $link['expires']->locale('es')->isoFormat('D MMM YYYY HH:mm'),
+            purpose: PortalAccessToken::PURPOSE_RECOVERY,
+        ));
+    }
+
+    public function acceptLink(string $plainToken, string $purpose, string $password): User
+    {
+        $this->assertPasswordIsNotPin($password);
+        $token = $this->findUsableToken($plainToken, $purpose);
+        $user = $token->user;
+        $employee = $token->employee;
+
+        if (! $user || ! $employee) {
+            throw ValidationException::withMessages([
+                'token' => 'Este enlace ya no es válido.',
+            ]);
+        }
+
+        if ((int) $token->employee_id !== (int) $employee->id || (int) $employee->user_id !== (int) $user->id) {
+            throw ValidationException::withMessages([
+                'token' => 'Este enlace ya no es válido.',
+            ]);
+        }
+
+        if ((int) $token->company_id !== (int) $employee->company_id) {
+            throw ValidationException::withMessages([
+                'token' => 'Este enlace ya no es válido.',
+            ]);
+        }
+
+        try {
+            app(PortalIdentity::class)->resolve($user);
+        } catch (PortalIdentityException $e) {
+            throw ValidationException::withMessages(['token' => $e->getMessage()]);
+        }
+
+        DB::transaction(function () use ($token, $user, $password) {
+            $locked = PortalAccessToken::query()->whereKey($token->id)->lockForUpdate()->first();
+            if (! $locked || $locked->consumed_at !== null || $locked->expires_at->isPast()) {
+                throw ValidationException::withMessages([
+                    'token' => 'Este enlace ya no es válido.',
+                ]);
+            }
+
+            $user->password = $password;
+            $user->must_change_password = false;
+            $user->save();
+            $locked->consumed_at = now();
+            $locked->save();
+        });
+
+        return $user->fresh();
+    }
+
+    public function changePassword(User $user, string $current, string $password): void
+    {
+        $this->assertPasswordIsNotPin($password);
+        $hash = $user->getOriginal('password') ?? $user->password;
+        if (! Hash::check($current, $hash)) {
+            throw ValidationException::withMessages([
+                'current_password' => 'La contraseña actual no es correcta.',
+            ]);
+        }
+
+        $user->password = $password;
+        $user->must_change_password = false;
+        $user->save();
+    }
+
+    /**
+     * @return array<int, string|\Closure>
+     */
+    public static function passwordRules(bool $confirmed = true): array
+    {
+        $rules = ['required', 'string', 'min:8'];
+        if ($confirmed) {
+            $rules[] = 'confirmed';
+        }
+        $rules[] = function (string $attribute, mixed $value, \Closure $fail): void {
+            if (is_string($value) && preg_match('/^\d{4}$/', $value)) {
+                $fail('La contraseña no puede ser un PIN de cuatro dígitos.');
+            }
+        };
+
+        return $rules;
+    }
+
+    private function portalUserFor(Employee $employee, ?string $email, ?string $temporaryPassword): User
+    {
+        $role = Role::where('key', 'portal_employee')->first();
+        if (! $role) {
+            throw ValidationException::withMessages([
+                'portal' => 'Falta el rol de portal. Ejecuta las migraciones antes de activar cuentas.',
+            ]);
+        }
+
+        if ($employee->user_id) {
+            $linked = $this->existingAccount($employee);
+
+            if ($this->userIsTakenByAnotherEmployee($linked->id, $employee->id)) {
+                throw ValidationException::withMessages([
+                    'portal' => 'Ese usuario ya está vinculado a otra ficha. No se ha modificado el vínculo.',
+                ]);
+            }
+
+            if (! $linked->isPortalEmployee()) {
+                return $linked;
+            }
+
+            $linked->email = $email;
+            $linked->company_id = $employee->company_id;
+            $linked->is_active = true;
+            $linked->role_id = $role->id;
+            if ($email !== null) {
+                $linked->password = Str::random(40);
+                $linked->must_change_password = true;
+            }
+            $linked->save();
+
+            return $linked;
+        }
+
+        $user = User::create([
+            'company_id' => $employee->company_id,
+            'username' => $this->uniqueUsername($employee),
+            'name' => $employee->full_name,
+            'email' => $email,
+            'password' => $temporaryPassword ?? Str::random(40),
+            'role_id' => $role->id,
+            'store_id' => null,
+            'is_active' => true,
+            'must_change_password' => true,
+        ]);
+
+        if ($this->userIsTakenByAnotherEmployee($user->id, $employee->id)) {
+            throw ValidationException::withMessages([
+                'portal' => 'Ese usuario ya está vinculado a otra ficha. No se ha modificado el vínculo.',
+            ]);
+        }
+
+        return $user;
+    }
+
+    /**
+     * @return array{url: string, expires: CarbonImmutable}
+     */
+    private function issueLink(User $user, Employee $employee, ?User $actor, string $purpose): array
+    {
+        $minutes = $purpose === PortalAccessToken::PURPOSE_RECOVERY
+            ? (int) config('portal.recovery_expire_minutes')
+            : (int) config('portal.invitation_expire_minutes');
+        $expires = CarbonImmutable::now()->addMinutes($minutes);
+        $plain = hash_hmac('sha256', Str::random(40), (string) config('app.key'));
+
+        $this->consumeOpenTokens($user, $purpose);
+
+        PortalAccessToken::create([
+            'user_id' => $user->id,
+            'employee_id' => $employee->id,
+            'company_id' => $employee->company_id,
+            'purpose' => $purpose,
+            'token_hash' => hash('sha256', $plain),
+            'expires_at' => $expires,
+            'created_by' => $actor?->id,
+        ]);
+
+        $route = $purpose === PortalAccessToken::PURPOSE_RECOVERY
+            ? 'portal.recovery.show'
+            : 'portal.invitation.show';
+
+        return [
+            'url' => URL::temporarySignedRoute($route, $expires, ['token' => $plain]),
+            'expires' => $expires,
+        ];
+    }
+
+    private function findUsableToken(string $plainToken, string $purpose): PortalAccessToken
+    {
+        if (! preg_match('/^[a-f0-9]{64}$/', $plainToken)) {
+            throw ValidationException::withMessages([
+                'token' => 'Este enlace ya no es válido.',
+            ]);
+        }
+
+        $token = PortalAccessToken::query()
+            ->where('token_hash', hash('sha256', $plainToken))
+            ->where('purpose', $purpose)
+            ->first();
+
+        if (! $token || $token->consumed_at !== null || $token->expires_at->isPast()) {
+            throw ValidationException::withMessages([
+                'token' => 'Este enlace ya no es válido.',
+            ]);
+        }
+
+        if (! hash_equals($token->token_hash, hash('sha256', $plainToken))) {
+            throw ValidationException::withMessages([
+                'token' => 'Este enlace ya no es válido.',
+            ]);
+        }
+
+        return $token;
+    }
+
+    private function consumeOpenTokens(User $user, ?string $purpose = null): void
+    {
+        $query = PortalAccessToken::query()
+            ->where('user_id', $user->id)
+            ->whereNull('consumed_at');
+
+        if ($purpose !== null) {
+            $query->where('purpose', $purpose);
+        }
+
+        $query->update(['consumed_at' => now()]);
+    }
+
+    private function assertCanManage(User $actor): void
+    {
+        if (! $actor->hasAnyPermission(['hr.employees.edit', 'hr.employees.configure', 'hr.employees.create'])) {
+            throw ValidationException::withMessages([
+                'portal' => 'No tienes permiso para activar el portal.',
+            ]);
+        }
+    }
+
+    private function assertEmployeeCanBeActivated(Employee $employee, User $actor): void
+    {
+        if ($employee->trashed()) {
+            throw ValidationException::withMessages([
+                'portal' => 'No se puede activar el portal de una ficha archivada.',
+            ]);
+        }
+
+        $sessionCompany = (int) session('company_id');
+        if (! $actor->isSuperAdmin() && $sessionCompany !== (int) $employee->company_id) {
+            throw ValidationException::withMessages([
+                'portal' => 'Esta ficha no pertenece a la empresa seleccionada.',
+            ]);
+        }
+
+        if ($employee->end_date !== null) {
+            $today = CarbonImmutable::now('Europe/Madrid')->startOfDay();
+            $end = CarbonImmutable::parse($employee->end_date->toDateString(), 'Europe/Madrid');
+            if ($end->lt($today)) {
+                throw ValidationException::withMessages([
+                    'portal' => 'La ficha ya tiene fecha de baja. No se activa el portal.',
+                ]);
+            }
+        }
+    }
+
+    private function existingAccount(Employee $employee): User
+    {
+        $linked = User::query()->find($employee->user_id);
+        if (! $linked) {
+            throw ValidationException::withMessages([
+                'portal' => 'El vínculo no corresponde a una cuenta existente. No se ha creado otra cuenta ni se ha modificado el vínculo.',
+            ]);
+        }
+
+        return $linked;
+    }
+
+    private function userIsTakenByAnotherEmployee(int $userId, int $employeeId): bool
+    {
+        return DB::table('employees')
+            ->where('user_id', $userId)
+            ->where('id', '!=', $employeeId)
+            ->exists();
+    }
+
+    private function uniqueUsername(Employee $employee): string
+    {
+        $base = Str::slug($employee->full_name, '.');
+        $base = trim($base, '.');
+        if ($base === '') {
+            $base = 'empleada';
+        }
+        $base = Str::limit($base, 24, '');
+
+        do {
+            $username = $base.'.'.Str::lower(Str::random(4));
+        } while (User::query()->where('username', $username)->exists());
+
+        return $username;
+    }
+
+    private function normalizedEmail(mixed $email): ?string
+    {
+        if (! is_string($email)) {
+            return null;
+        }
+        $email = Str::lower(trim($email));
+        if ($email === '' || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            return null;
+        }
+
+        return $email;
+    }
+
+    private function maskEmail(string $email): string
+    {
+        [$local, $domain] = explode('@', $email, 2);
+
+        return substr($local, 0, 1).'***@'.$domain;
+    }
+
+    private function assertPasswordIsNotPin(string $password): void
+    {
+        if (preg_match('/^\d{4}$/', $password)) {
+            throw ValidationException::withMessages([
+                'password' => 'La contraseña no puede ser un PIN de cuatro dígitos.',
+            ]);
+        }
+    }
+}

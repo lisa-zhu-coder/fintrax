@@ -41,6 +41,7 @@ Route::get('/workforce/terminal', \App\Http\Controllers\Workforce\TerminalPageCo
 Route::middleware(['auth', 'active.user'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
+    Route::middleware('deny.portal')->group(function () {
     // Selección de empresa (solo super_admin)
     Route::get('/company/select', [CompanySelectController::class, 'index'])->name('company.select');
     Route::post('/company/switch', [CompanySelectController::class, 'switch'])->name('company.switch');
@@ -49,10 +50,11 @@ Route::middleware(['auth', 'active.user'])->group(function () {
     Route::post('/company/archive/{company}', [CompanySelectController::class, 'archive'])->name('company.archive');
     Route::post('/company/restore/{company}', [CompanySelectController::class, 'restore'])->name('company.restore');
     Route::delete('/company/force-delete/{company}', [CompanySelectController::class, 'forceDelete'])->name('company.force-delete');
+    });
 });
 
 // Rutas que requieren empresa seleccionada
-Route::middleware(['auth', 'active.user', 'company'])->group(function () {
+Route::middleware(['auth', 'active.user', 'company', 'deny.portal'])->group(function () {
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/dashboard/widgets', [DashboardController::class, 'getWidgetLayout'])->name('dashboard.widgets.index');
@@ -64,6 +66,7 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
 
     // Empleados (quick-user antes del resource para que no coincida con {employee})
     Route::post('employees/quick-user', [EmployeeController::class, 'storeQuickUser'])->name('employees.quick-user');
+    Route::post('employees/{employee}/portal-access', [\App\Http\Controllers\Portal\PortalAccessAdminController::class, 'store'])->name('employees.portal-access.store');
     Route::post('employees/reorder', [EmployeeController::class, 'reorder'])->name('employees.reorder');
     // Archivados: usar {id} para no aplicar route model binding (los eliminados con SoftDeletes darían 404 con {employee})
     Route::post('employees/{id}/restore', [EmployeeController::class, 'restore'])->whereNumber('id')->name('employees.restore');
@@ -525,5 +528,40 @@ Route::middleware(['auth', 'active.user', 'company'])->group(function () {
         Route::get('/inventory/ring-inventories/{ringInventory}/edit', [RingInventoryController::class, 'edit'])->name('ring-inventories.edit');
         Route::put('/inventory/ring-inventories/{ringInventory}', [RingInventoryController::class, 'update'])->name('ring-inventories.update');
         Route::delete('/inventory/ring-inventories/{ringInventory}', [RingInventoryController::class, 'destroy'])->name('ring-inventories.destroy');
+    });
+});
+
+Route::prefix('mi')->middleware('portal.nocache')->group(function () {
+    Route::middleware('throttle:10,1')->group(function () {
+        Route::get('/login', [\App\Http\Controllers\Portal\PortalSessionController::class, 'create'])->name('portal.login');
+        Route::post('/login', [\App\Http\Controllers\Portal\PortalSessionController::class, 'store'])->name('portal.login.store');
+        Route::get('/recuperar', [\App\Http\Controllers\Portal\PortalAccountController::class, 'recoveryForm'])->name('portal.recovery.create');
+        Route::post('/recuperar', [\App\Http\Controllers\Portal\PortalAccountController::class, 'sendRecovery'])->name('portal.recovery.store');
+        Route::get('/invitacion/{token}', [\App\Http\Controllers\Portal\PortalAccountController::class, 'showInvitation'])
+            ->middleware('signed')
+            ->where('token', '[a-f0-9]{64}')
+            ->name('portal.invitation.show');
+        Route::post('/invitacion/{token}', [\App\Http\Controllers\Portal\PortalAccountController::class, 'acceptInvitation'])
+            ->middleware('signed')
+            ->where('token', '[a-f0-9]{64}')
+            ->name('portal.invitation.store');
+        Route::get('/recuperar/{token}', [\App\Http\Controllers\Portal\PortalAccountController::class, 'showRecovery'])
+            ->middleware('signed')
+            ->where('token', '[a-f0-9]{64}')
+            ->name('portal.recovery.show');
+        Route::post('/recuperar/{token}', [\App\Http\Controllers\Portal\PortalAccountController::class, 'acceptRecovery'])
+            ->middleware('signed')
+            ->where('token', '[a-f0-9]{64}')
+            ->name('portal.recovery.update');
+    });
+
+    Route::middleware(['auth', 'active.user', 'portal.employee', 'portal.password'])->group(function () {
+        Route::get('/', [\App\Http\Controllers\Portal\PortalHomeController::class, 'home'])->name('portal.home');
+        Route::get('/horarios', [\App\Http\Controllers\Portal\PortalHomeController::class, 'horarios'])->name('portal.horarios');
+        Route::get('/horas', [\App\Http\Controllers\Portal\PortalHomeController::class, 'horas'])->name('portal.horas');
+        Route::get('/perfil', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfil'])->name('portal.perfil');
+        Route::get('/contrasena', [\App\Http\Controllers\Portal\PortalAccountController::class, 'editPassword'])->name('portal.password.edit');
+        Route::post('/contrasena', [\App\Http\Controllers\Portal\PortalAccountController::class, 'updatePassword'])->name('portal.password.update');
+        Route::post('/salir', [\App\Http\Controllers\Portal\PortalSessionController::class, 'destroy'])->name('portal.logout');
     });
 });

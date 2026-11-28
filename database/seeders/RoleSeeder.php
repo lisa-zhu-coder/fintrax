@@ -116,6 +116,13 @@ class RoleSeeder extends Seeder
                     'manageUsers' => false,
                 ],
             ],
+            [
+                'key' => 'portal_employee',
+                'name' => 'Portal empleada',
+                'description' => 'Acceso exclusivo al portal móvil /mi. Sin backoffice ni módulos administrativos.',
+                'level' => 5,
+                'permissions' => [],
+            ],
         ];
 
         foreach ($roles as $data) {

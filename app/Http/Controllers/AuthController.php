@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Role;
 use App\Models\User;
+use App\Portal\PortalIdentity;
+use App\Portal\PortalIdentityException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -122,6 +124,10 @@ class AuthController extends Controller
             $user = Auth::user();
 
             // Si es super_admin sin empresa seleccionada, ir a selección
+            if ($user->isPortalEmployee()) {
+                return redirect()->route($user->must_change_password ? 'portal.password.edit' : 'portal.home');
+            }
+
             if ($user->isSuperAdmin() && ! session()->has('company_id')) {
                 return redirect()->route('company.select');
             }
@@ -209,6 +215,26 @@ class AuthController extends Controller
 
         Auth::login($user, $request->boolean('remember'));
 
+        if ($user->isPortalEmployee()) {
+            try {
+                $employee = app(PortalIdentity::class)->resolve($user);
+            } catch (PortalIdentityException $e) {
+                Auth::logout();
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+
+                throw ValidationException::withMessages([
+                    'username' => [$e->getMessage()],
+                ]);
+            }
+
+            session(['company_id' => (int) $employee->company_id]);
+
+            return redirect()->to($user->must_change_password
+                ? route('portal.password.edit')
+                : route('portal.home'));
+        }
+
         // Si es super_admin, redirigir a selección de empresa
         if ($user->isSuperAdmin()) {
             return redirect()->route('company.select');
@@ -229,10 +255,11 @@ class AuthController extends Controller
 
     public function logout(Request $request)
     {
+        $toPortal = $request->user()?->isPortalEmployee() === true;
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect()->route('login');
+        return redirect()->route($toPortal ? 'portal.login' : 'login');
     }
 }

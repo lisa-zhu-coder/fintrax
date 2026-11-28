@@ -71,6 +71,17 @@ class UpdateRoles extends Command
         );
         $this->info('✓ Rol viewer actualizado');
 
+        Role::updateOrCreate(
+            ['key' => 'portal_employee'],
+            [
+                'name' => 'Portal empleada',
+                'description' => 'Acceso exclusivo al portal móvil /mi. Sin backoffice ni módulos administrativos.',
+                'level' => 5,
+                'permissions' => array_fill_keys($allKeys, false),
+            ]
+        );
+        $this->info('✓ Rol portal_employee actualizado');
+
         // Migrar usuarios de roles antiguos si existieran
         $employeeRole = Role::where('key', 'employee')->first();
         $viewerRole = Role::where('key', 'viewer')->first();

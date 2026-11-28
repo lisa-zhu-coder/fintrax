@@ -14,11 +14,14 @@ class EnsureUserIsActive
         if (Auth::check()) {
             $user = Auth::user();
             if (! $user->isActiveAccount()) {
+                $toPortal = $user->isPortalEmployee();
                 Auth::logout();
                 $request->session()->invalidate();
                 $request->session()->regenerateToken();
 
-                return redirect()->route('login')->with('error', 'Tu cuenta está desactivada. Contacta con un administrador.');
+                return redirect()
+                    ->route($toPortal ? 'portal.login' : 'login')
+                    ->with('error', 'Tu cuenta está desactivada. Contacta con un administrador.');
             }
         }
 

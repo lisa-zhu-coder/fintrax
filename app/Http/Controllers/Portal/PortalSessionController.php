@@ -1,0 +1,103 @@
+<?php
+
+namespace App\Http\Controllers\Portal;
+
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Portal\PortalIdentity;
+use App\Portal\PortalIdentityException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\ValidationException;
+
+class PortalSessionController extends Controller
+{
+    public function __construct(private PortalIdentity $identity) {}
+
+    public function create()
+    {
+        if (Auth::check()) {
+            return $this->redirectAuthenticated(Auth::user());
+        }
+
+        return view('portal.login');
+    }
+
+    public function store(Request $request)
+    {
+        $credentials = $request->validate([
+            'username' => 'required|string',
+            'password' => 'required|string',
+        ]);
+
+        $user = User::query()->where('username', $credentials['username'])->first();
+        $hash = $user?->getOriginal('password') ?? $user?->password;
+
+        if (! $user || ! is_string($hash) || ! Hash::check($credentials['password'], $hash)) {
+            throw ValidationException::withMessages([
+                'username' => ['Las credenciales proporcionadas son incorrectas.'],
+            ]);
+        }
+
+        if (! $user->isActiveAccount()) {
+            throw ValidationException::withMessages([
+                'username' => ['Esta cuenta está desactivada. Contacta con un administrador.'],
+            ]);
+        }
+
+        try {
+            $employee = $this->identity->resolve($user);
+        } catch (PortalIdentityException $e) {
+            throw ValidationException::withMessages([
+                'username' => [$e->getMessage()],
+            ]);
+        }
+
+        Auth::login($user, false);
+        $request->session()->regenerate();
+        if ($user->isPortalEmployee()) {
+            $request->session()->put('company_id', (int) $employee->company_id);
+        }
+
+        if ($user->must_change_password) {
+            return redirect()->route('portal.password.edit');
+        }
+
+        return redirect()->intended(route('portal.home'));
+    }
+
+    public function destroy(Request $request)
+    {
+        Auth::logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return redirect()->route('portal.login');
+    }
+
+    private function redirectAuthenticated(User $user)
+    {
+        if ($user->must_change_password && $user->isPortalEmployee()) {
+            return redirect()->route('portal.password.edit');
+        }
+
+        try {
+            $this->identity->resolve($user);
+        } catch (PortalIdentityException) {
+            if ($user->isPortalEmployee()) {
+                Auth::logout();
+
+                return redirect()->route('portal.login');
+            }
+
+            return redirect()->route('dashboard');
+        }
+
+        if ($user->must_change_password) {
+            return redirect()->route('portal.password.edit');
+        }
+
+        return redirect()->route('portal.home');
+    }
+}

@@ -14,6 +14,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 use RuntimeException;
@@ -152,9 +153,18 @@ class PortalPhaseOneTest extends TestCase
             'password_confirmation' => '1234',
         ])->assertSessionHasErrors('password');
 
+        $this->assertSame('ana.portal', $user->username);
         $this->post($target, [
             'password' => 'clave-segura-1',
             'password_confirmation' => 'clave-segura-1',
+        ])->assertOk()
+            ->assertSee('Tu cuenta ya está activada')
+            ->assertSee(route('portal.login'), false);
+
+        auth()->logout();
+        $this->post(route('portal.login.store'), [
+            'username' => 'ana.portal',
+            'password' => 'clave-segura-1',
         ])->assertRedirect(route('portal.home'));
 
         $this->post($target, [
@@ -165,43 +175,28 @@ class PortalPhaseOneTest extends TestCase
         $this->assertFalse($user->fresh()->must_change_password);
     }
 
-    public function test_temporary_password_must_be_changed_before_opening_the_portal(): void
+    public function test_invitation_requires_saved_name_and_email_and_never_shows_a_password(): void
     {
         $admin = $this->makeUser('admin2', $this->adminRole, $this->company->id);
         $employee = $this->makeEmployee('Bea Torres');
         $employee->gross_salary = 1800;
         $employee->save();
 
-        $response = $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
-            ->post(route('employees.portal-access.store', $employee));
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('employees.portal-access.store', $employee))
+            ->assertSessionHasErrors('portal');
 
-        $response->assertSessionHas('portal_temporary_access');
-        $access = $response->getSession()->get('portal_temporary_access');
+        $this->assertNull($employee->fresh()->user_id);
+        $this->assertNull(session('portal_temporary_access'));
 
-        auth()->logout();
-        $this->post(route('portal.login.store'), [
-            'username' => $access['username'],
-            'password' => '1234',
-        ])->assertSessionHasErrors('username');
-
-        $this->post(route('portal.login.store'), [
-            'username' => $access['username'],
-            'password' => $access['password'],
-        ])->assertRedirect(route('portal.password.edit'));
-
-        $this->get(route('portal.horarios'))->assertRedirect(route('portal.password.edit'));
-        $this->post(route('portal.password.update'), [
-            'current_password' => $access['password'],
-            'password' => 'clave-segura-9',
-            'password_confirmation' => 'clave-segura-9',
-        ])->assertRedirect(route('portal.home'));
-
-        $this->get(route('portal.perfil'))
-            ->assertOk()
-            ->assertSee('Bea Torres')
-            ->assertSee('Empresa A')
-            ->assertDontSee('1800')
-            ->assertHeader('Cache-Control', 'no-store, private');
+        $employee->email = 'bea@ejemplo.test';
+        $employee->last_name = null;
+        $employee->save();
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->from(route('employees.show', $employee))
+            ->post(route('employees.portal-access.store', $employee))
+            ->assertSessionHasErrors('portal');
+        $this->assertNull($employee->fresh()->user_id);
     }
 
     public function test_portal_account_cannot_open_backoffice_or_other_employee_data(): void
@@ -273,8 +268,7 @@ class PortalPhaseOneTest extends TestCase
             ->assertSee('Luz del Tajo')
             ->assertDontSee('Tienda ajena')
             ->assertDontSee('Otra empresa')
-            ->assertSee('Ausente')
-            ->assertSee('Descanso');
+            ->assertSee('Sin turno');
     }
 
     public function test_closed_duplicate_or_unlinked_accounts_cannot_enter(): void
@@ -346,12 +340,16 @@ class PortalPhaseOneTest extends TestCase
             ->assertOk()
             ->assertSee('Jefa Ficha')
             ->assertSee('Empresa A')
-            ->assertSee('Luz del Tajo')
             ->assertDontSee('Sara Ajena')
             ->assertDontSee('12345678Z')
             ->assertDontSee('2500')
             ->assertDontSee('2200')
             ->assertDontSee('Empresa B');
+        $this->withSession(['company_id' => $this->otherCompany->id])
+            ->get(route('portal.perfil.laboral'))
+            ->assertOk()
+            ->assertSee('Luz del Tajo')
+            ->assertDontSee('Sara Ajena');
         $this->assertSame($this->otherCompany->id, session('company_id'));
     }
 
@@ -374,12 +372,11 @@ class PortalPhaseOneTest extends TestCase
         $this->actingAs($manager)->withSession(['company_id' => $this->otherCompany->id])
             ->get(route('portal.horarios', ['vista' => 'equipo', 'establecimiento' => $this->otherStore->id]))
             ->assertOk()
-            ->assertSee('Encargada Ficha')
+            ->assertDontSee('Encargada Ficha')
             ->assertSee('Luz del Tajo')
             ->assertDontSee('Tienda ajena')
             ->assertDontSee('Otra empresa')
-            ->assertSee('Ausente')
-            ->assertSee('Descanso');
+            ->assertSee('Sin turno');
         $this->assertSame($this->otherCompany->id, session('company_id'));
 
         auth()->logout();
@@ -443,8 +440,11 @@ class PortalPhaseOneTest extends TestCase
             ->assertOk()
             ->assertSee('Ficha Ajena')
             ->assertSee('Empresa B')
-            ->assertSee('Otra empresa')
             ->assertDontSee('Empresa A')
+            ->assertDontSee('Luz del Tajo');
+        $this->get(route('portal.perfil.laboral'))
+            ->assertOk()
+            ->assertSee('Otra empresa')
             ->assertDontSee('Luz del Tajo');
         $this->assertSame($this->company->id, session('company_id'));
     }
@@ -581,9 +581,13 @@ class PortalPhaseOneTest extends TestCase
             ->assertOk()
             ->assertSee('Super Ficha')
             ->assertSee('Empresa A')
-            ->assertSee('Luz del Tajo')
             ->assertDontSee('Ajena Super')
             ->assertDontSee('Empresa B');
+        $this->withSession(['company_id' => $this->otherCompany->id])
+            ->get(route('portal.perfil.laboral'))
+            ->assertOk()
+            ->assertSee('Luz del Tajo')
+            ->assertDontSee('Ajena Super');
         $this->assertSame($this->otherCompany->id, session('company_id'));
     }
 
@@ -671,6 +675,168 @@ class PortalPhaseOneTest extends TestCase
         ])->assertSessionHasErrors('token');
     }
 
+    public function test_username_uses_first_name_and_first_surname_and_avoids_duplicates(): void
+    {
+        Mail::fake();
+        $admin = $this->makeUser('admin.nombres', $this->adminRole, $this->company->id);
+        $this->makeUser('elena.fernandez', $this->portalRole, $this->company->id);
+        $employee = $this->makeEmployee('Elena Fernández Sánchez', null, 'elena@ejemplo.test');
+        $employee->last_name = 'Fernández Sánchez';
+        $employee->save();
+
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('employees.portal-access.store', $employee))
+            ->assertRedirect();
+
+        $this->assertSame('elena.fernandez2', $employee->fresh()->user->username);
+        Mail::assertSent(PortalAccessLinkMail::class, function (PortalAccessLinkMail $mail) {
+            return $mail->username === 'elena.fernandez2'
+                && ! str_contains($mail->url, 'clave')
+                && ! str_contains($mail->render(), 'Contraseña:');
+        });
+    }
+
+    public function test_pending_portal_account_cannot_login_until_activation_and_admins_can(): void
+    {
+        Mail::fake();
+        $admin = $this->makeUser('admin.pendiente', $this->adminRole, $this->company->id);
+        $admin->activated_at = null;
+        $admin->save();
+        $employee = $this->makeEmployee('Nora Pendiente', null, 'nora@ejemplo.test');
+
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('employees.portal-access.store', $employee));
+
+        $user = $employee->fresh()->user;
+        $user->password = 'clave-segura-1';
+        $user->save();
+
+        auth()->logout();
+        $this->post(route('portal.login.store'), [
+            'username' => $user->username,
+            'password' => 'clave-segura-1',
+        ])->assertSessionHasErrors('username');
+        $this->post('/login', [
+            'username' => $user->username,
+            'password' => 'clave-segura-1',
+        ])->assertSessionHasErrors('username');
+
+        $this->post('/login', [
+            'username' => 'admin.pendiente',
+            'password' => 'clave-segura-1',
+        ])->assertRedirect(route('dashboard'));
+    }
+
+    public function test_invitation_link_follows_the_configured_https_url_and_expires(): void
+    {
+        Mail::fake();
+        config(['app.url' => 'https://workforce.ejemplo.test']);
+        $admin = $this->makeUser('admin.https', $this->adminRole, $this->company->id);
+        $employee = $this->makeEmployee('Lia Torres', null, 'lia@ejemplo.test');
+        $url = null;
+
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('employees.portal-access.store', $employee));
+
+        Mail::assertSent(PortalAccessLinkMail::class, function (PortalAccessLinkMail $mail) use (&$url) {
+            $url = $mail->url;
+
+            return str_starts_with($mail->url, 'https://workforce.ejemplo.test/mi/invitacion/');
+        });
+
+        Carbon::setTestNow(now()->addHours(73));
+        $this->post($this->signedPath($url), [
+            'password' => 'clave-segura-1',
+            'password_confirmation' => 'clave-segura-1',
+        ])->assertForbidden();
+        Carbon::setTestNow();
+    }
+
+    public function test_failed_mail_leaves_the_account_pending_and_resend_is_limited(): void
+    {
+        $admin = $this->makeUser('admin.correo', $this->adminRole, $this->company->id);
+        $employee = $this->makeEmployee('Iris Molina', null, 'iris@ejemplo.test');
+        RateLimiter::clear('portal-invite:'.$employee->id);
+
+        Mail::shouldReceive('to')->once()->andReturn(new class
+        {
+            public function send($mail): void
+            {
+                throw new RuntimeException('smtp');
+            }
+        });
+
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->from(route('employees.show', $employee))
+            ->post(route('employees.portal-access.store', $employee))
+            ->assertSessionHasErrors('portal');
+
+        $user = $employee->fresh()->user;
+        $this->assertNotNull($user);
+        $this->assertTrue($user->isPortalEmployee());
+        $this->assertNull($user->activated_at);
+        $this->post(route('portal.login.store'), [
+            'username' => $user->username,
+            'password' => 'clave-segura-1',
+        ])->assertSessionHasErrors('username');
+
+        Mail::fake();
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id]);
+        $this->post(route('employees.portal-access.store', $employee))->assertRedirect();
+        $this->post(route('employees.portal-access.store', $employee))->assertRedirect();
+        $this->post(route('employees.portal-access.store', $employee))
+            ->assertSessionHasErrors('portal');
+    }
+
+    public function test_activated_account_is_not_reset_and_another_company_stays_closed(): void
+    {
+        Mail::fake();
+        $admin = $this->makeUser('admin.activa', $this->adminRole, $this->company->id);
+        $employee = $this->makeEmployee('Ana Portal', null, 'ana.activa@ejemplo.test');
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('employees.portal-access.store', $employee));
+        $user = $employee->fresh()->user;
+        $user->password = 'clave-segura-1';
+        $user->must_change_password = false;
+        $user->activated_at = now();
+        $user->save();
+        $hash = $user->password;
+
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('employees.portal-access.store', $employee))
+            ->assertRedirect()
+            ->assertSessionHas('status');
+        $this->assertSame($hash, $user->fresh()->password);
+
+        $foreign = $this->makeEmployee('Ajena Cerrada', null, 'ajena@ejemplo.test', null, $this->otherCompany);
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('employees.portal-access.store', $foreign))
+            ->assertNotFound();
+        $this->assertNull($foreign->fresh()->user_id);
+    }
+
+    public function test_employee_form_cannot_assign_an_administrative_role(): void
+    {
+        $admin = $this->makeUser('admin.rol', $this->adminRole, $this->company->id);
+        $super = Role::create([
+            'key' => 'super_admin',
+            'name' => 'Super',
+            'level' => 0,
+            'permissions' => [],
+        ]);
+
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->postJson(route('employees.quick-user'), [
+                'username' => 'elevada',
+                'name' => 'Elevada',
+                'email' => 'elevada@ejemplo.test',
+                'password' => 'clave-segura-1',
+                'role_id' => $super->id,
+            ])->assertStatus(422);
+
+        $this->assertNull(User::query()->where('username', 'elevada')->first());
+    }
+
     public function test_guest_schedule_page_redirects_to_portal_login_without_cache(): void
     {
         $this->get(route('portal.horarios'))
@@ -680,8 +846,13 @@ class PortalPhaseOneTest extends TestCase
 
     public function test_shell_cache_keeps_only_static_files(): void
     {
-        $worker = file_get_contents(public_path('mi/sw.js'));
-        $manifest = json_decode(file_get_contents(public_path('mi/manifest.webmanifest')), true);
+        $this->assertFalse(is_dir(public_path('mi')));
+        $this->get('/mi')->assertRedirect(route('portal.login'));
+        $this->get('/mi/css/portal.css')->assertOk();
+        $this->get('/mi/sw.js')->assertOk()->assertHeader('Service-Worker-Allowed', '/mi/');
+
+        $worker = file_get_contents(public_path('portal-assets/sw.js'));
+        $manifest = json_decode(file_get_contents(public_path('portal-assets/manifest.webmanifest')), true);
 
         $this->assertStringContainsString('/mi/offline.html', $worker);
         $this->assertStringContainsString('/mi/css/portal.css', $worker);
@@ -696,9 +867,7 @@ class PortalPhaseOneTest extends TestCase
 
     private function signedPath(string $url): string
     {
-        $parts = parse_url($url);
-
-        return $parts['path'].(isset($parts['query']) ? '?'.$parts['query'] : '');
+        return $url;
     }
 
     private function makeUser(string $username, Role $role, ?int $companyId = null, string $password = 'clave-segura-1'): User
@@ -712,14 +881,19 @@ class PortalPhaseOneTest extends TestCase
             'role_id' => $role->id,
             'is_active' => true,
             'must_change_password' => false,
+            'activated_at' => now(),
         ]);
     }
 
     private function makeEmployee(string $name, ?int $userId = null, ?string $email = null, ?string $endDate = null, ?Company $company = null): Employee
     {
+        $parts = preg_split('/\s+/', trim($name), 2) ?: [$name];
+
         return Employee::withoutGlobalScopes()->create([
             'company_id' => ($company ?? $this->company)->id,
             'full_name' => $name,
+            'first_name' => $parts[0] ?? null,
+            'last_name' => $parts[1] ?? null,
             'email' => $email,
             'position' => 'Dependienta',
             'hours' => 40,
@@ -766,6 +940,7 @@ class PortalPhaseOneTest extends TestCase
             $table->unsignedBigInteger('store_id')->nullable();
             $table->boolean('is_active')->default(true);
             $table->boolean('must_change_password')->default(false);
+            $table->timestamp('activated_at')->nullable();
             $table->rememberToken();
             $table->timestamps();
         });
@@ -788,6 +963,8 @@ class PortalPhaseOneTest extends TestCase
             $table->id();
             $table->foreignId('company_id');
             $table->string('full_name');
+            $table->string('first_name')->nullable();
+            $table->string('last_name')->nullable();
             $table->string('email')->nullable();
             $table->string('dni')->nullable();
             $table->string('position')->nullable();
@@ -803,6 +980,25 @@ class PortalPhaseOneTest extends TestCase
             $table->id();
             $table->foreignId('employee_id');
             $table->foreignId('store_id');
+            $table->timestamps();
+        });
+        Schema::create('workforce_schedule_plans', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->nullable();
+            $table->unsignedBigInteger('company_id');
+            $table->unsignedBigInteger('store_id');
+            $table->date('period_start');
+            $table->date('period_end');
+            $table->string('timezone')->default('Europe/Madrid');
+            $table->timestamps();
+        });
+        Schema::create('workforce_schedule_plan_versions', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->nullable();
+            $table->unsignedBigInteger('plan_id');
+            $table->string('status', 32)->default('draft');
+            $table->unsignedInteger('version')->default(1);
+            $table->timestamp('published_at')->nullable();
             $table->timestamps();
         });
         Schema::create('portal_access_tokens', function (Blueprint $table) {

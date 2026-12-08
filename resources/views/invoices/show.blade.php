@@ -50,6 +50,11 @@
             </div>
 
             <div>
+                <span class="text-xs font-semibold text-slate-500">CIF del proveedor</span>
+                <div class="mt-1 text-sm font-semibold text-slate-900">{{ $invoice->supplier_cif ?: '—' }}</div>
+            </div>
+
+            <div>
                 <span class="text-xs font-semibold text-slate-500">Importe total</span>
                 <div class="mt-1 text-lg font-semibold text-slate-900">{{ number_format($invoice->total_amount, 2, ',', '.') }} €</div>
             </div>

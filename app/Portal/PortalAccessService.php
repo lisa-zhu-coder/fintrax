@@ -2,90 +2,105 @@
 
 namespace App\Portal;
 
+use App\Mail\PasswordChangedMail;
 use App\Mail\PortalAccessLinkMail;
 use App\Models\Employee;
 use App\Models\PortalAccessToken;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\WorkforceAuditLog;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class PortalAccessService
 {
+    public const PASSWORD_UPDATED = 'Tu contraseña ya está actualizada. Sirve para Fintrax Web y para Workforce Móvil.';
+
     public function activate(Employee $employee, User $actor): PortalActivationResult
     {
         $this->assertCanManage($actor);
         $this->assertEmployeeCanBeActivated($employee, $actor);
-
-        $email = $this->normalizedEmail($employee->email);
-        if ($employee->email !== null && trim((string) $employee->email) !== '' && $email === null) {
-            throw ValidationException::withMessages([
-                'portal' => 'El correo de la ficha no es válido. Corrígelo antes de activar el portal.',
-            ]);
-        }
 
         if ($employee->user_id) {
             $linked = $this->existingAccount($employee);
             if (! $linked->isPortalEmployee()) {
                 return new PortalActivationResult('existing', $linked->username);
             }
+            if ($linked->portalAccessIsActive()) {
+                return new PortalActivationResult('active', $linked->username);
+            }
         }
 
-        $temporaryPassword = $email === null ? Str::password(20) : null;
+        $email = $this->normalizedEmail($employee->email);
+        if ($email === null) {
+            throw ValidationException::withMessages([
+                'portal' => 'La ficha necesita un correo válido en Información personal antes de crear la cuenta.',
+            ]);
+        }
+        if ($this->proposedUsername($employee) === null) {
+            throw ValidationException::withMessages([
+                'portal' => 'Indica el nombre y los apellidos en la ficha antes de crear la cuenta.',
+            ]);
+        }
 
-        $result = DB::transaction(function () use ($employee, $actor, $email, $temporaryPassword) {
-            $user = $this->portalUserFor($employee, $email, $temporaryPassword);
+        $limitKey = 'portal-invite:'.$employee->id;
+        if (RateLimiter::tooManyAttempts($limitKey, 3)) {
+            throw ValidationException::withMessages([
+                'portal' => 'Ya se han enviado varias invitaciones. Espera un poco antes de reenviar.',
+            ]);
+        }
+
+        $result = DB::transaction(function () use ($employee, $actor, $email) {
+            $user = $this->portalUserFor($employee, $email);
             $employee->user_id = $user->id;
             $employee->save();
-
-            if ($email !== null) {
-                $link = $this->issueLink($user, $employee, $actor, PortalAccessToken::PURPOSE_INVITE);
-
-                return [
-                    'channel' => 'email',
-                    'username' => $user->username,
-                    'email' => $email,
-                    'url' => $link['url'],
-                    'expires' => $link['expires'],
-                ];
-            }
-
-            $this->consumeOpenTokens($user);
-            $user->password = $temporaryPassword;
-            $user->must_change_password = true;
-            $user->email = null;
-            $user->save();
+            $link = $this->issueLink($user, $employee, $actor, PortalAccessToken::PURPOSE_INVITE);
 
             return [
-                'channel' => 'temporary',
                 'username' => $user->username,
+                'email' => $email,
+                'url' => $link['url'],
+                'expires' => $link['expires'],
             ];
         });
 
-        if ($result['channel'] === 'email') {
-            try {
-                Mail::to($result['email'])->send(new PortalAccessLinkMail(
-                    employeeName: $employee->full_name,
-                    username: $result['username'],
-                    url: $result['url'],
-                    expiresAtLabel: $result['expires']->locale('es')->isoFormat('D MMM YYYY HH:mm'),
-                    purpose: PortalAccessToken::PURPOSE_INVITE,
-                ));
-            } catch (\Throwable $e) {
-                throw ValidationException::withMessages([
-                    'portal' => 'No se pudo enviar el correo. Puedes intentarlo de nuevo.',
-                ]);
-            }
+        RateLimiter::hit($limitKey, 3600);
 
-            return new PortalActivationResult('email', $result['username'], null, $this->maskEmail($result['email']));
+        try {
+            Mail::to($result['email'])->send(new PortalAccessLinkMail(
+                employeeName: $employee->full_name,
+                username: $result['username'],
+                url: $result['url'],
+                expiresAtLabel: $result['expires']->locale('es')->isoFormat('D MMM YYYY HH:mm'),
+                purpose: PortalAccessToken::PURPOSE_INVITE,
+            ));
+        } catch (\Throwable $e) {
+            throw ValidationException::withMessages([
+                'portal' => 'No se pudo enviar el correo. La cuenta queda pendiente de activación y puedes reenviar la invitación.',
+            ]);
         }
 
-        return new PortalActivationResult('temporary', $result['username'], $temporaryPassword);
+        return new PortalActivationResult('email', $result['username'], null, $this->maskEmail($result['email']));
+    }
+
+    public function proposedUsername(Employee $employee): ?string
+    {
+        $first = $this->usernameToken($employee->getAttribute('first_name'));
+        $last = $this->usernameToken($this->firstSurname($employee->getAttribute('last_name')));
+        if ($first === null || $last === null) {
+            return null;
+        }
+
+        return Str::limit($first.'.'.$last, 40, '');
     }
 
     public function sendRecovery(string $email): void
@@ -111,6 +126,10 @@ class PortalAccessService
         try {
             $employee = app(PortalIdentity::class)->resolve($user);
         } catch (PortalIdentityException) {
+            return;
+        }
+
+        if (! $user->portalAccessIsActive()) {
             return;
         }
 
@@ -156,7 +175,16 @@ class PortalAccessService
             throw ValidationException::withMessages(['token' => $e->getMessage()]);
         }
 
-        DB::transaction(function () use ($token, $user, $password) {
+        if ($purpose === PortalAccessToken::PURPOSE_RECOVERY && ! $user->portalAccessIsActive()) {
+            $token->consumed_at = now();
+            $token->save();
+
+            throw ValidationException::withMessages([
+                'token' => 'Esta cuenta todavía no está activada. Abre el enlace del correo de invitación.',
+            ]);
+        }
+
+        DB::transaction(function () use ($token, $user, $password, $purpose) {
             $locked = PortalAccessToken::query()->whereKey($token->id)->lockForUpdate()->first();
             if (! $locked || $locked->consumed_at !== null || $locked->expires_at->isPast()) {
                 throw ValidationException::withMessages([
@@ -166,6 +194,10 @@ class PortalAccessService
 
             $user->password = $password;
             $user->must_change_password = false;
+            if ($purpose === PortalAccessToken::PURPOSE_INVITE && Schema::hasColumn('users', 'activated_at')) {
+                $user->activated_at = now();
+            }
+            $user->setRememberToken(Str::random(60));
             $user->save();
             $locked->consumed_at = now();
             $locked->save();
@@ -177,16 +209,130 @@ class PortalAccessService
     public function changePassword(User $user, string $current, string $password): void
     {
         $this->assertPasswordIsNotPin($password);
+        $limitKey = 'account-password:'.$user->id;
+        $maxAttempts = max(1, (int) config('portal.password_attempt_limit', 5));
+        if (RateLimiter::tooManyAttempts($limitKey, $maxAttempts)) {
+            $minutes = max(1, (int) ceil(RateLimiter::availableIn($limitKey) / 60));
+
+            throw ValidationException::withMessages([
+                'current_password' => 'Demasiados intentos. Espera '.$minutes.' min y vuelve a probar.',
+            ]);
+        }
+
         $hash = $user->getOriginal('password') ?? $user->password;
         if (! Hash::check($current, $hash)) {
+            RateLimiter::hit($limitKey, (int) config('portal.password_attempt_decay_seconds', 900));
+
             throw ValidationException::withMessages([
                 'current_password' => 'La contraseña actual no es correcta.',
             ]);
         }
 
+        if (Hash::check($password, $hash)) {
+            throw ValidationException::withMessages([
+                'password' => 'La contraseña nueva tiene que ser distinta de la actual.',
+            ]);
+        }
+
         $user->password = $password;
         $user->must_change_password = false;
+        $user->setRememberToken(Str::random(60));
         $user->save();
+        RateLimiter::clear($limitKey);
+        $this->recordPasswordChange($user);
+    }
+
+    public function confirmCurrentPassword(User $user, string $current): void
+    {
+        $limitKey = 'account-reauth:'.$user->id;
+        $maxAttempts = max(1, (int) config('workforce.pin_reveal_attempt_limit', 5));
+        if (RateLimiter::tooManyAttempts($limitKey, $maxAttempts)) {
+            $minutes = max(1, (int) ceil(RateLimiter::availableIn($limitKey) / 60));
+
+            throw ValidationException::withMessages([
+                'current_password' => 'Demasiados intentos. Espera '.$minutes.' min y vuelve a probar.',
+            ]);
+        }
+
+        $hash = $user->getOriginal('password') ?? $user->password;
+        if (! Hash::check($current, $hash)) {
+            RateLimiter::hit($limitKey, (int) config('workforce.pin_reveal_attempt_decay_seconds', 900));
+
+            throw ValidationException::withMessages([
+                'current_password' => 'La contraseña actual no es correcta.',
+            ]);
+        }
+
+        RateLimiter::clear($limitKey);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function passwordChangeRules(): array
+    {
+        return [
+            'current_password' => ['required', 'string'],
+            'password' => self::passwordRules(),
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function passwordChangeMessages(): array
+    {
+        return [
+            'current_password.required' => 'Escribe tu contraseña actual.',
+            'password.required' => 'Escribe la contraseña nueva.',
+            'password.min' => 'La contraseña nueva debe tener al menos 8 caracteres.',
+            'password.confirmed' => 'La confirmación no coincide con la contraseña nueva.',
+        ];
+    }
+
+    /**
+     * La sesión actual conserva el acceso: el middleware de sesión guarda el hash nuevo.
+     * El token de recuerdo cambia, así que el resto de dispositivos tiene que entrar de nuevo.
+     */
+    private function recordPasswordChange(User $user): void
+    {
+        $email = is_string($user->email) ? trim($user->email) : '';
+        $notified = false;
+
+        if (filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            try {
+                Mail::to($email)->send(new PasswordChangedMail(
+                    accountName: $user->name,
+                    username: $user->username,
+                    recoveryUrl: rtrim((string) config('app.url'), '/').'/mi/recuperar',
+                ));
+                $notified = true;
+            } catch (\Throwable $e) {
+                Log::warning('password_change_notice_failed', [
+                    'user_id' => $user->id,
+                ]);
+            }
+        }
+
+        Log::info('password_changed', [
+            'user_id' => $user->id,
+            'notified' => $notified,
+        ]);
+
+        if (! Schema::hasTable('workforce_audit_logs')) {
+            return;
+        }
+
+        WorkforceAuditLog::create([
+            'company_id' => $user->company_id,
+            'actor_user_id' => $user->id,
+            'action' => 'password_changed',
+            'subject_type' => 'user',
+            'subject_id' => $user->id,
+            'after' => ['notified' => $notified],
+            'ip_address' => request()->ip(),
+            'user_agent' => substr((string) request()->userAgent(), 0, 500),
+        ]);
     }
 
     /**
@@ -207,7 +353,7 @@ class PortalAccessService
         return $rules;
     }
 
-    private function portalUserFor(Employee $employee, ?string $email, ?string $temporaryPassword): User
+    private function portalUserFor(Employee $employee, string $email): User
     {
         $role = Role::where('key', 'portal_employee')->first();
         if (! $role) {
@@ -225,7 +371,7 @@ class PortalAccessService
                 ]);
             }
 
-            if (! $linked->isPortalEmployee()) {
+            if (! $linked->isPortalEmployee() || $linked->portalAccessIsActive()) {
                 return $linked;
             }
 
@@ -233,26 +379,27 @@ class PortalAccessService
             $linked->company_id = $employee->company_id;
             $linked->is_active = true;
             $linked->role_id = $role->id;
-            if ($email !== null) {
-                $linked->password = Str::random(40);
-                $linked->must_change_password = true;
+            $linked->password = Str::random(40);
+            $linked->must_change_password = true;
+            if (Schema::hasColumn('users', 'activated_at')) {
+                $linked->activated_at = null;
             }
             $linked->save();
 
             return $linked;
         }
 
-        $user = User::create([
-            'company_id' => $employee->company_id,
-            'username' => $this->uniqueUsername($employee),
-            'name' => $employee->full_name,
-            'email' => $email,
-            'password' => $temporaryPassword ?? Str::random(40),
-            'role_id' => $role->id,
-            'store_id' => null,
-            'is_active' => true,
-            'must_change_password' => true,
-        ]);
+        $username = $this->uniqueUsername($employee);
+        try {
+            $user = User::create($this->pendingAccountAttributes($employee, $email, $role->id, $username));
+        } catch (UniqueConstraintViolationException) {
+            $user = User::create($this->pendingAccountAttributes(
+                $employee,
+                $email,
+                $role->id,
+                $this->uniqueUsername($employee)
+            ));
+        }
 
         if ($this->userIsTakenByAnotherEmployee($user->id, $employee->id)) {
             throw ValidationException::withMessages([
@@ -291,9 +438,53 @@ class PortalAccessService
             : 'portal.invitation.show';
 
         return [
-            'url' => URL::temporarySignedRoute($route, $expires, ['token' => $plain]),
+            'url' => $this->signedPortalUrl($route, $expires, ['token' => $plain]),
             'expires' => $expires,
         ];
+    }
+
+    /**
+     * El enlace sale con la URL pública configurada en el entorno.
+     * Si APP_URL es https, el correo también lo es.
+     */
+    private function signedPortalUrl(string $route, CarbonImmutable $expires, array $parameters): string
+    {
+        $root = rtrim((string) config('app.url'), '/');
+        $scheme = parse_url($root, PHP_URL_SCHEME);
+        URL::forceRootUrl($root);
+        if (is_string($scheme) && $scheme !== '') {
+            URL::forceScheme($scheme);
+        }
+
+        try {
+            return URL::temporarySignedRoute($route, $expires, $parameters);
+        } finally {
+            URL::forceRootUrl(null);
+            URL::forceScheme(null);
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function pendingAccountAttributes(Employee $employee, string $email, int $roleId, string $username): array
+    {
+        $attributes = [
+            'company_id' => $employee->company_id,
+            'username' => $username,
+            'name' => $employee->full_name,
+            'email' => $email,
+            'password' => Str::random(40),
+            'role_id' => $roleId,
+            'store_id' => null,
+            'is_active' => true,
+            'must_change_password' => true,
+        ];
+        if (Schema::hasColumn('users', 'activated_at')) {
+            $attributes['activated_at'] = null;
+        }
+
+        return $attributes;
     }
 
     private function findUsableToken(string $plainToken, string $purpose): PortalAccessToken
@@ -394,18 +585,43 @@ class PortalAccessService
 
     private function uniqueUsername(Employee $employee): string
     {
-        $base = Str::slug($employee->full_name, '.');
-        $base = trim($base, '.');
-        if ($base === '') {
-            $base = 'empleada';
+        $base = $this->proposedUsername($employee);
+        if ($base === null) {
+            throw ValidationException::withMessages([
+                'portal' => 'Indica el nombre y los apellidos en la ficha antes de crear la cuenta.',
+            ]);
         }
-        $base = Str::limit($base, 24, '');
 
-        do {
-            $username = $base.'.'.Str::lower(Str::random(4));
-        } while (User::query()->where('username', $username)->exists());
+        $username = $base;
+        $suffix = 2;
+        while (User::query()->where('username', $username)->exists()) {
+            $username = $base.$suffix;
+            $suffix++;
+        }
 
         return $username;
+    }
+
+    private function firstSurname(mixed $lastName): ?string
+    {
+        if (! is_string($lastName)) {
+            return null;
+        }
+        $parts = preg_split('/\s+/u', trim($lastName)) ?: [];
+        $first = $parts[0] ?? '';
+
+        return $first === '' ? null : $first;
+    }
+
+    private function usernameToken(mixed $value): ?string
+    {
+        if (! is_string($value) || trim($value) === '') {
+            return null;
+        }
+        $token = Str::lower(Str::ascii(trim($value)));
+        $token = preg_replace('/[^a-z0-9]+/', '', $token) ?? '';
+
+        return $token === '' ? null : $token;
     }
 
     private function normalizedEmail(mixed $email): ?string

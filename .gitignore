@@ -55,6 +55,9 @@ yarn-debug.log
 .DS_Store
 Thumbs.db
 
+# PDF generados por las pruebas. No entran en el paquete.
+/storage/framework/testing/disks/**/*.pdf
+
 # Base de datos local. No versionar el SQLite de desarrollo.
 *.sqlite
 *.sqlite-journal

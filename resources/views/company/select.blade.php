@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Seleccionar Empresa - Fintrax Smart Backoffice</title>
+    @include('partials.web-icons')
     
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -168,6 +169,9 @@
         <div class="mt-6 text-center">
             <p class="text-sm text-slate-500">
                 Conectado como <strong>{{ auth()->user()->name }}</strong>@if(auth()->user()->isSuperAdmin()) (Super Admin)@endif
+            </p>
+            <p class="mt-2">
+                <a href="{{ route('account.password.edit') }}" class="text-sm text-slate-500 hover:text-slate-700 underline">Cambiar mi contraseña</a>
             </p>
             <form method="POST" action="{{ route('logout') }}" class="mt-2">
                 @csrf

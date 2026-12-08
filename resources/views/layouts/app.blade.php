@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>@yield('title', 'Fintrax Smart Backoffice')</title>
     <meta name="description" content="Fintrax Smart Backoffice: gestión financiera, ventas, gastos y reportes por tienda.">
+    @include('partials.web-icons')
     <meta name="csrf-token" content="{{ csrf_token() }}">
     
     {{-- Script anti-flash: aplicar tema antes del primer paint --}}
@@ -227,6 +228,9 @@
         .dark .app-main-content .ring-slate-200 {
             --tw-ring-color: rgb(71 85 105);
         }
+        .sidebar-submenu-text {
+            white-space: nowrap;
+        }
         /* Sidebar plegable (desktop) */
         @media (min-width: 768px) {
             #sidebar {
@@ -396,7 +400,7 @@
     
     @stack('styles')
 </head>
-<body class="bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100 transition-colors duration-300" @if(session('success') || session('error')) data-flash="1" @endif>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100 transition-colors duration-300" @if(session('success') || session('error') || session('warning')) data-flash="1" @endif>
     {{-- Guardar posición del scroll antes de enviar formularios POST para restaurarla tras redirect --}}
     <script>
     (function() {
@@ -416,7 +420,7 @@
         <div id="sidebarOverlay" class="sidebar-overlay fixed inset-0 bg-slate-900/60 z-40 md:hidden" onclick="toggleSidebar()" aria-hidden="true"></div>
         
         <!-- Sidebar -->
-        <aside id="sidebar" class="sidebar-mobile fixed inset-y-0 left-0 w-64 bg-slate-200 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 p-4 flex flex-col transition-[width,color] duration-300 md:relative md:translate-x-0 md:flex-shrink-0">
+        <aside id="sidebar" class="sidebar-mobile fixed inset-y-0 left-0 w-72 bg-slate-200 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 p-4 flex flex-col transition-[width,color] duration-300 md:relative md:translate-x-0 md:flex-shrink-0">
             <div class="mb-6 flex items-center justify-between md:justify-start gap-2">
                 <div class="flex items-center gap-3 min-w-0 flex-1">
                     <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white dark:bg-slate-700 ring-1 ring-slate-200/80 dark:ring-slate-600/80">
@@ -672,7 +676,12 @@
                 </div>
                 @endif
 
-                @if(auth()->user()->hasAnyPermission([
+                @php
+                    $changeCompanyId = (int) session('company_id');
+                    $canReviewEmployeeChanges = $changeCompanyId > 0
+                        && app(\App\EmployeeChanges\EmployeeChangeAuthorizer::class)->canAccessInbox(auth()->user(), $changeCompanyId);
+                @endphp
+                @if($canReviewEmployeeChanges || auth()->user()->hasAnyPermission([
                     'hr.employees.view_own', 'hr.employees.view_store',
                     'hr.overtime.view_own', 'hr.overtime.view_store',
                     'hr.payroll.view', 'hr.payroll.upload', 'hr.payroll.send', 'hr.payroll.delete',
@@ -695,9 +704,14 @@
                     </button>
                     <div id="hrMenuItems" class="hidden mt-1 space-y-1 pl-9">
                         @if(auth()->user()->hasAnyPermission(['hr.employees.view_own', 'hr.employees.view_store']))
-                        <a href="{{ route('employees.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('employees.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
+                        <a href="{{ route('employees.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('employees.*') && ! request()->routeIs('employees.changes.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
                             <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 13.255A23.93 23.93 0 0112 15c-3.18 0-6.19-.7-8.9-1.98"/><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M16 4V2a2 2 0 00-2-2h-4a2 2 0 00-2 2v2"/></svg>
                             <span class="sidebar-submenu-text">Empleados</span></a>
+                        @endif
+                        @if($canReviewEmployeeChanges)
+                        <a href="{{ route('employees.changes.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('employees.changes.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
+                            <svg class="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                            <span class="sidebar-submenu-text">Solicitudes de empleados</span></a>
                         @endif
                         @if(auth()->user()->hasPermission('hr.workforce_schedules.view'))
                         <a href="{{ route('workforce.schedules.index') }}" class="flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('workforce.schedules.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
@@ -835,17 +849,24 @@
             </div>
             
             <div class="mt-4 pt-6 border-t border-slate-200 dark:border-slate-700">
-                <div class="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">
+                <div class="sidebar-collapsible px-3 py-2 text-xs text-slate-500 dark:text-slate-400">
                     <div class="font-semibold">{{ auth()->user()->name }}</div>
                     <div>{{ auth()->user()->getEffectiveRole()?->name ?? auth()->user()->role?->name }}</div>
                 </div>
+                <a href="{{ route('account.password.edit') }}" class="mt-2 flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium {{ request()->routeIs('account.password.*') ? 'bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-400' : 'text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50' }}">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                        <rect x="4" y="11" width="16" height="10" rx="2" stroke="currentColor" stroke-width="2"/>
+                        <path d="M8 11V8a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    <span class="sidebar-label">Cambiar mi contraseña</span>
+                </a>
                 <form method="POST" action="{{ route('logout') }}" class="mt-2">
                     @csrf
                     <button type="submit" class="w-full text-left flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-white/50 dark:hover:bg-slate-700/50">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                         </svg>
-                        Cerrar sesión
+                        <span class="sidebar-label">Cerrar sesión</span>
                     </button>
                 </form>
             </div>
@@ -881,6 +902,12 @@
             @if(session('error'))
                 <div class="mb-4 rounded-xl bg-rose-50 dark:bg-rose-900/30 p-4 text-sm text-rose-800 dark:text-rose-200 ring-1 ring-rose-100 dark:ring-rose-800/50">
                     {{ session('error') }}
+                </div>
+            @endif
+
+            @if(session('warning'))
+                <div class="mb-4 rounded-xl bg-amber-50 dark:bg-amber-900/30 p-4 text-sm text-amber-900 dark:text-amber-100 ring-1 ring-amber-100 dark:ring-amber-800/50">
+                    {{ session('warning') }}
                 </div>
             @endif
             

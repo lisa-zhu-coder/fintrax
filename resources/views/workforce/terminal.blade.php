@@ -4,15 +4,16 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Fintrax Workforce</title>
+    <title>Fintrax Terminal</title>
     <meta name="description" content="Terminal de fichaje Fintrax">
     <meta name="theme-color" content="#25AD9F">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <meta name="apple-mobile-web-app-title" content="Fintrax">
+    <meta name="apple-mobile-web-app-title" content="Fintrax Terminal">
     <link rel="manifest" href="{{ asset('workforce/manifest.webmanifest') }}">
-    <link rel="apple-touch-icon" href="{{ asset('workforce/icons/icon-192.svg') }}">
+    <link rel="apple-touch-icon" href="{{ asset('workforce/apple-touch-icon.png') }}" sizes="180x180">
     <link rel="icon" href="{{ asset('workforce/icons/icon-192.svg') }}" type="image/svg+xml">
+    <link rel="icon" type="image/png" sizes="192x192" href="{{ asset('workforce/icons/icon-192.png') }}">
     <script>
         (function () {
             const t = localStorage.getItem('workforce_theme') || 'system';
@@ -24,17 +25,13 @@
 </head>
 <body>
     <div id="wf-root" class="wf-centered" aria-live="polite">
-        <div class="wf-card max-w-lg mx-auto">
-            <div class="wf-identity-center">
-                <div class="wf-identity">
-                    <img class="wf-logo wf-logo-lg" src="{{ asset('workforce/icons/fintrax-logo.svg') }}" alt="Fintrax" width="48" height="48">
-                    <div class="wf-identity-text">
-                        <div class="wf-brand">Fintrax</div>
-                        <div class="wf-tagline">Control horario</div>
-                    </div>
-                </div>
+        <div class="wf-card wf-access-card">
+            <div class="wf-access-brand">
+                <img class="wf-access-logo" src="{{ asset('workforce/icons/icon-192.svg') }}" alt="" width="80" height="80">
+                <h1>Fintrax</h1>
+                <p>Terminal</p>
             </div>
-            <p class="wf-sub text-center">Cargando terminal…</p>
+            <p class="wf-access-note">Cargando terminal…</p>
         </div>
     </div>
 
@@ -43,6 +40,7 @@
             apiBase: @json(url('/api/workforce')),
             appUrl: @json(url('/workforce/terminal')),
             logoUrl: @json(asset('workforce/icons/fintrax-logo.svg')),
+            iconUrl: @json(asset('workforce/icons/icon-192.svg')),
         };
     </script>
     <script src="{{ asset('workforce/js/db.js') }}"></script>

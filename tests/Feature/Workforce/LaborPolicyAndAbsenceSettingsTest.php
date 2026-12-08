@@ -676,7 +676,7 @@ class LaborPolicyAndAbsenceSettingsTest extends TestCase
         $edit = $this->actingAs($user)->withSession(['company_id' => $this->company->id])
             ->get(route('employees.edit', $employee))
             ->assertOk()
-            ->assertSee('Información Laboral')
+            ->assertSee('Datos laborales')
             ->assertSee('Contrato y jornada')
             ->assertSee('Jornada habitual')
             ->assertSee('Cambiar jornada habitual')
@@ -697,7 +697,8 @@ class LaborPolicyAndAbsenceSettingsTest extends TestCase
 
         $this->actingAs($user)->withSession(['company_id' => $this->company->id])
             ->put(route('employees.update', $employee), [
-                'full_name' => 'Carla Contrato',
+                'first_name' => 'Carla',
+                'last_name' => 'Contrato',
                 'dni' => '12345678A',
                 'job_position_id' => $job->id,
                 'hours' => 20,
@@ -706,7 +707,7 @@ class LaborPolicyAndAbsenceSettingsTest extends TestCase
                 'contract_profile_id' => $p20->id,
                 'contract_valid_from' => '2026-01-01',
                 'contract_touched' => 1,
-            ])->assertRedirect(route('employees.index'));
+            ])->assertRedirect(route('employees.show', $employee));
 
         // Perfil sin excepción: no sincroniza employees.hours en silencio.
         $this->assertSame(20.0, (float) $employee->fresh()->hours);
@@ -715,7 +716,8 @@ class LaborPolicyAndAbsenceSettingsTest extends TestCase
         // Edición de datos personales sin tocar la jornada: no crea asignaciones nuevas.
         $this->actingAs($user)->withSession(['company_id' => $this->company->id])
             ->put(route('employees.update', $employee), [
-                'full_name' => 'Carla Contrato Actualizada',
+                'first_name' => 'Carla',
+                'last_name' => 'Contrato Actualizada',
                 'dni' => '12345678A',
                 'job_position_id' => $job->id,
                 'hours' => 20,
@@ -724,14 +726,15 @@ class LaborPolicyAndAbsenceSettingsTest extends TestCase
                 'contract_profile_id' => $p20->id,
                 'contract_valid_from' => '2026-01-01',
                 'contract_touched' => 0,
-            ])->assertRedirect(route('employees.index'));
+            ])->assertRedirect(route('employees.show', $employee));
         $this->assertSame('Carla Contrato Actualizada', $employee->fresh()->full_name);
         $this->assertSame(1, WorkforceEmployeeContractAssignment::query()->where('employee_id', $employee->id)->count());
 
         // Cambio 20 → 30 h con vigencia futura: no altera employees.hours.
         $this->actingAs($user)->withSession(['company_id' => $this->company->id])
             ->put(route('employees.update', $employee), [
-                'full_name' => 'Carla Contrato Actualizada',
+                'first_name' => 'Carla',
+                'last_name' => 'Contrato Actualizada',
                 'dni' => '12345678A',
                 'job_position_id' => $job->id,
                 'hours' => 30,
@@ -740,7 +743,7 @@ class LaborPolicyAndAbsenceSettingsTest extends TestCase
                 'contract_profile_id' => $p30->id,
                 'contract_valid_from' => '2099-01-01',
                 'contract_touched' => 1,
-            ])->assertRedirect(route('employees.index'));
+            ])->assertRedirect(route('employees.show', $employee));
 
         $svc = app(ContractProfileService::class);
         $this->assertSame(20.0, $svc->weeklyHoursFor($employee->fresh()));
@@ -750,7 +753,8 @@ class LaborPolicyAndAbsenceSettingsTest extends TestCase
         // Cambio vigente + excepción individual (sí escribe hours porque el usuario la introduce).
         $this->actingAs($user)->withSession(['company_id' => $this->company->id])
             ->put(route('employees.update', $employee), [
-                'full_name' => 'Carla Contrato Actualizada',
+                'first_name' => 'Carla',
+                'last_name' => 'Contrato Actualizada',
                 'dni' => '12345678A',
                 'job_position_id' => $job->id,
                 'hours' => 28,
@@ -760,7 +764,7 @@ class LaborPolicyAndAbsenceSettingsTest extends TestCase
                 'contract_valid_from' => '2026-06-01',
                 'use_custom_hours' => 1,
                 'contract_touched' => 1,
-            ])->assertRedirect(route('employees.index'));
+            ])->assertRedirect(route('employees.show', $employee));
 
         $this->assertSame(20.0, $svc->weeklyHoursFor($employee, CarbonImmutable::parse('2026-03-01')));
         $this->assertSame(28.0, $svc->weeklyHoursFor($employee, CarbonImmutable::parse('2026-07-01')));
@@ -814,7 +818,8 @@ class LaborPolicyAndAbsenceSettingsTest extends TestCase
 
         $this->actingAs($user)->withSession(['company_id' => $this->company->id])
             ->post(route('employees.store'), [
-                'full_name' => 'Nueva Empleada',
+                'first_name' => 'Nueva',
+                'last_name' => 'Empleada',
                 'dni' => '87654321B',
                 'job_position_id' => $job->id,
                 'hours' => 40,

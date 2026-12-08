@@ -238,6 +238,88 @@ html.dark .wf-theme-btn.active { color: #7dd4ca; }
   margin-top: 1.25rem;
 }
 
+.wf-access-theme {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 20;
+}
+.wf-access-theme .wf-theme {
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: var(--shadow);
+  border-radius: 0.75rem;
+  padding: 0.35rem;
+}
+html.dark .wf-access-theme .wf-theme {
+  background: rgba(30, 41, 59, 0.92);
+}
+.wf-access-card {
+  width: min(100%, 28rem);
+  align-self: center;
+  border-radius: 1rem;
+  padding: 2rem;
+}
+.wf-access-brand {
+  margin-bottom: 1.5rem;
+  text-align: center;
+}
+.wf-access-logo {
+  display: block;
+  width: 5rem;
+  height: 5rem;
+  margin: 0 auto 1rem;
+  border-radius: 1.15rem;
+}
+.wf-access-brand h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: #224D5F;
+}
+.wf-access-brand p {
+  margin: 0.15rem 0 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #25AD9F;
+}
+.wf-access-label {
+  display: block;
+  margin-top: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #334155;
+}
+html.dark .wf-access-label { color: #cbd5e1; }
+.wf-access-input {
+  margin-top: 0.25rem;
+  border-radius: 0.75rem;
+  background: #fff;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+html.dark .wf-access-input { background: #334155; }
+.wf-access-submit {
+  width: 100%;
+  margin-top: 1rem;
+  border-radius: 0.75rem;
+  padding: 0.5rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.wf-access-note {
+  margin: 1rem 0 0;
+  text-align: center;
+  font-size: 0.875rem;
+  color: #475569;
+}
+html.dark .wf-access-note { color: #94a3b8; }
+
 .w-full { width: 100%; }
 .mt-3 { margin-top: 0.75rem; }
 .mt-4 { margin-top: 1rem; }

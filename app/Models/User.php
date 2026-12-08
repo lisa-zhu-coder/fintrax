@@ -21,6 +21,7 @@ class User extends Authenticatable
         'store_id',
         'is_active',
         'must_change_password',
+        'activated_at',
     ];
 
     /**
@@ -41,6 +42,7 @@ class User extends Authenticatable
         'password' => 'hashed',
         'is_active' => 'boolean',
         'must_change_password' => 'boolean',
+        'activated_at' => 'datetime',
     ];
 
     /**
@@ -134,6 +136,23 @@ class User extends Authenticatable
     public function isPortalEmployee(): bool
     {
         return $this->role && $this->role->key === 'portal_employee';
+    }
+
+    /**
+     * Una cuenta de portal solo entra cuando el empleado ha elegido su contraseña.
+     * El resto de roles no depende de esta fecha, aunque esté vacía.
+     */
+    public function portalAccessIsActive(): bool
+    {
+        if (! $this->isPortalEmployee()) {
+            return true;
+        }
+
+        if (! \Illuminate\Support\Facades\Schema::hasColumn('users', 'activated_at')) {
+            return ! $this->must_change_password;
+        }
+
+        return $this->activated_at !== null;
     }
 
     public function hasPermission(string $permission): bool

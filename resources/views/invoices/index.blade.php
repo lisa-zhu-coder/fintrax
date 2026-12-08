@@ -9,6 +9,12 @@
             <div>
                 <h1 class="text-lg font-semibold">Facturas</h1>
                 <p class="text-sm text-slate-500">Gestiona las facturas de proveedores</p>
+                <div class="mt-2">
+                    @include('invoices._reading_badge', [
+                        'source' => ($aiReading['active'] ?? false) ? 'ai' : 'rules',
+                        'label' => $aiReading['label'] ?? null,
+                    ])
+                </div>
             </div>
             <div class="flex items-center gap-3">
                 @if(auth()->user()->hasPermission('invoices.main.create'))
@@ -89,7 +95,12 @@
                         <tr class="hover:bg-slate-50">
                             <td class="px-3 py-2">{{ $invoice->date->format('d/m/Y') }}</td>
                             <td class="px-3 py-2">{{ $invoice->invoice_number ?? '—' }}</td>
-                            <td class="px-3 py-2">{{ $invoice->supplier_name }}</td>
+                            <td class="px-3 py-2">
+                                <div>{{ $invoice->supplier_name }}</div>
+                                @if($invoice->supplier_cif)
+                                    <div class="text-xs text-slate-500">{{ $invoice->supplier_cif }}</div>
+                                @endif
+                            </td>
                             <td class="px-3 py-2 text-right font-semibold whitespace-nowrap">{{ number_format($invoice->total_amount, 2, ',', '.') }} €</td>
                             <td class="px-3 py-2">
                                 <span class="inline-flex items-center rounded-full px-2 py-1 text-xs font-medium 

@@ -43,10 +43,13 @@ php artisan db:seed
 php artisan serve
 ```
 
-6. **Acceder a la aplicación:**
-- URL: http://localhost:8000
-- Usuario: `admin`
-- Contraseña: `admin123`
+6. **Crear la primera cuenta y acceder:**
+
+```bash
+php artisan user:create-admin USUARIO --password='una contraseña de al menos 8 caracteres' --super
+```
+
+El comando solo crea el superadministrador si no hay usuarios, no modifica cuentas existentes y no tiene una contraseña fija. Después abre http://localhost:8000 e inicia sesión con esa cuenta.
 
 ## Estructura del Proyecto
 

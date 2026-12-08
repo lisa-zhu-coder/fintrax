@@ -118,7 +118,7 @@ Laravel development server started: http://127.0.0.1:8000
 ## 🔐 Credenciales de Login
 
 - **Usuario:** `admin`
-- **Contraseña:** `admin123`
+- **Contraseña:** la elegida con `php artisan user:create-admin`. No hay una contraseña fija.
 
 ---
 

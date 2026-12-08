@@ -42,8 +42,7 @@ final class MonthlyLaborBalanceService
         private readonly LaborPolicyService $policies,
         private readonly ScheduleCoverageService $coverage,
         private readonly DailyLaborCalculationService $daily,
-    ) {
-    }
+    ) {}
 
     /**
      * @return array{starts_on: CarbonImmutable, ends_on: CarbonImmutable, period_key: string, period_type: string}
@@ -226,6 +225,45 @@ final class MonthlyLaborBalanceService
         }
 
         return $out;
+    }
+
+    /**
+     * Actualiza el balance oficial de los empleados y meses que cubre una semana
+     * recién publicada. Reutiliza el cálculo diario y el mensual; no escribe
+     * fichajes, validaciones ni períodos cerrados.
+     *
+     * @param  list<int>  $employeeIds
+     */
+    public function refreshAfterSchedulePublish(
+        int $companyId,
+        array $employeeIds,
+        string $periodStart,
+        string $periodEnd,
+        ?User $actor = null,
+    ): void {
+        if ($companyId <= 0 || $employeeIds === []) {
+            return;
+        }
+
+        $weekStart = CarbonImmutable::parse($periodStart, 'Europe/Madrid')->startOfDay();
+        $weekEnd = CarbonImmutable::parse($periodEnd, 'Europe/Madrid')->startOfDay();
+        $months = collect([$weekStart->startOfMonth(), $weekEnd->startOfMonth()])
+            ->unique(fn (CarbonImmutable $month) => $month->format('Y-m'))
+            ->values();
+
+        foreach (array_unique(array_map('intval', $employeeIds)) as $employeeId) {
+            if ($employeeId <= 0) {
+                continue;
+            }
+            $employee = Employee::query()->find($employeeId);
+            if (! $employee || (int) $employee->company_id !== $companyId) {
+                continue;
+            }
+
+            foreach ($months as $month) {
+                $this->refreshEmployeeMonthAfterPublish($employee, $month, $weekStart, $weekEnd, $actor);
+            }
+        }
     }
 
     public function markOutdatedForEmployeePeriod(
@@ -1057,6 +1095,138 @@ final class MonthlyLaborBalanceService
         }
 
         return MonthlyLaborBalanceStatus::READY_TO_CLOSE;
+    }
+
+    /**
+     * @param  array{starts_on: CarbonImmutable, ends_on: CarbonImmutable, period_key: string, period_type: string}  $bounds
+     */
+    private function refreshEmployeeMonthAfterPublish(
+        Employee $employee,
+        CarbonImmutable $month,
+        CarbonImmutable $weekStart,
+        CarbonImmutable $weekEnd,
+        ?User $actor,
+    ): void {
+        $bounds = $this->resolvePeriodBounds($month);
+        $companyId = (int) $employee->company_id;
+        $period = WorkforceLaborPeriod::query()
+            ->where('company_id', $companyId)
+            ->where('period_type', $bounds['period_type'])
+            ->where('period_key', $bounds['period_key'])
+            ->first();
+        $current = $this->currentFor($companyId, (int) $employee->id, $bounds['period_key'], $bounds['period_type']);
+
+        if (($period && $period->isClosed()) || ($current && $current->status === MonthlyLaborBalanceStatus::CLOSED)) {
+            $this->noteClosedScheduleChange($employee, $bounds, $period, $current, $actor);
+
+            return;
+        }
+
+        $from = $weekStart->greaterThan($bounds['starts_on']) ? $weekStart : $bounds['starts_on'];
+        $until = $weekEnd->lessThan($bounds['ends_on']) ? $weekEnd : $bounds['ends_on'];
+        $blocked = false;
+        if ($from->lte($until)) {
+            for ($day = $from; $day->lte($until); $day = $day->addDay()) {
+                foreach ($this->storesToRefreshAfterPublish($companyId, (int) $employee->id, $day) as $storeId) {
+                    try {
+                        $this->daily->calculate($employee, $storeId, $day, $actor, false);
+                    } catch (ValidationException) {
+                        $blocked = true;
+                    }
+                }
+            }
+        }
+
+        if ($blocked) {
+            $this->markOutdatedForEmployeePeriod(
+                $companyId,
+                (int) $employee->id,
+                $bounds['starts_on'],
+                $actor,
+                'schedule_publish_daily_locked',
+            );
+
+            return;
+        }
+
+        try {
+            $this->calculate($employee, $bounds['starts_on'], $actor, false, false);
+        } catch (ValidationException) {
+            $this->noteClosedScheduleChange($employee, $bounds, $period, $current, $actor);
+        }
+    }
+
+    /**
+     * Días con resultado diario vigente o con un turno publicado que empieza ese día.
+     * El turno nocturno se atribuye solo a su fecha de inicio.
+     *
+     * @return list<int>
+     */
+    private function storesToRefreshAfterPublish(int $companyId, int $employeeId, CarbonImmutable $day): array
+    {
+        $stores = [];
+        $existing = WorkforceDailyLaborResult::query()
+            ->where('company_id', $companyId)
+            ->where('employee_id', $employeeId)
+            ->where('is_current', true)
+            ->whereDate('work_date', $day->toDateString())
+            ->pluck('store_id');
+        foreach ($existing as $storeId) {
+            $stores[(int) $storeId] = true;
+        }
+
+        $publishedStores = DB::table('workforce_schedule_shift_slots as slots')
+            ->join('workforce_schedule_shifts as shifts', 'shifts.id', '=', 'slots.schedule_shift_id')
+            ->join('workforce_schedule_plan_versions as versions', 'versions.id', '=', 'shifts.plan_version_id')
+            ->join('workforce_schedule_plans as plans', 'plans.id', '=', 'versions.plan_id')
+            ->where('versions.status', 'published')
+            ->where('plans.company_id', $companyId)
+            ->where('shifts.employee_id', $employeeId)
+            ->whereNull('shifts.deleted_at')
+            ->where('slots.starts_at', '>=', $day->toDateString().' 00:00:00')
+            ->where('slots.starts_at', '<', $day->addDay()->toDateString().' 00:00:00')
+            ->pluck('shifts.store_id');
+        foreach ($publishedStores as $storeId) {
+            if ((int) $storeId > 0) {
+                $stores[(int) $storeId] = true;
+            }
+        }
+
+        return array_map('intval', array_keys($stores));
+    }
+
+    /**
+     * @param  array{starts_on: CarbonImmutable, ends_on: CarbonImmutable, period_key: string, period_type: string}  $bounds
+     */
+    private function noteClosedScheduleChange(
+        Employee $employee,
+        array $bounds,
+        ?WorkforceLaborPeriod $period,
+        ?WorkforceMonthlyLaborBalance $current,
+        ?User $actor,
+    ): void {
+        $subject = $current ?? $period;
+        if (! $subject) {
+            return;
+        }
+
+        WorkforceAuditLog::query()->create([
+            'company_id' => (int) $employee->company_id,
+            'actor_user_id' => $actor?->id,
+            'action' => 'monthly_labor_balance.closed_schedule_unchanged',
+            'subject_type' => $subject::class,
+            'subject_id' => $subject->id,
+            'before' => $current ? [
+                'planned_seconds' => (int) $current->planned_seconds,
+                'computable_seconds' => (int) $current->computable_seconds,
+                'validated_seconds' => (int) $current->validated_seconds,
+                'status' => $current->status,
+            ] : null,
+            'after' => [
+                'period_key' => $bounds['period_key'],
+                'reason' => 'schedule_published_on_closed_period',
+            ],
+        ]);
     }
 
     private function ensureDailyResults(

@@ -17,8 +17,8 @@
             <div>
                 <h1 class="text-lg font-semibold">Empleados</h1>
                 <div class="mt-2 flex gap-1">
-                    <a href="{{ route('employees.index', array_filter(['position' => request('position'), 'store_id' => request('store_id')])) }}" class="rounded-lg px-3 py-1.5 text-sm font-medium {{ !($showArchived ?? false) ? 'bg-brand-100 text-brand-800' : 'text-slate-600 hover:bg-slate-100' }}">Activos</a>
-                    <a href="{{ route('employees.index', array_merge(['archived' => 1], array_filter(['position' => request('position'), 'store_id' => request('store_id')]))) }}" class="rounded-lg px-3 py-1.5 text-sm font-medium {{ $showArchived ?? false ? 'bg-slate-200 text-slate-800' : 'text-slate-600 hover:bg-slate-100' }}">Archivados</a>
+                    <a href="{{ route('employees.index', array_filter(['position' => request('position'), 'store_id' => request('store_id'), 'q' => request('q')])) }}" class="rounded-lg px-3 py-1.5 text-sm font-medium {{ !($showArchived ?? false) ? 'bg-brand-100 text-brand-800' : 'text-slate-600 hover:bg-slate-100' }}">Activos</a>
+                    <a href="{{ route('employees.index', array_merge(['archived' => 1], array_filter(['position' => request('position'), 'store_id' => request('store_id'), 'q' => request('q')]))) }}" class="rounded-lg px-3 py-1.5 text-sm font-medium {{ $showArchived ?? false ? 'bg-slate-200 text-slate-800' : 'text-slate-600 hover:bg-slate-100' }}">Archivados</a>
                 </div>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -29,7 +29,7 @@
                         <span id="btnToggleReorderLabel">Ordenar empleados</span>
                     </button>
                     @elseif($hasFilters ?? false)
-                    <span class="text-xs text-slate-500 max-w-xs" title="Los filtros ocultan parte de la lista">Quita los filtros de puesto o tienda para cambiar el orden de la lista.</span>
+                    <span class="text-xs text-slate-500 max-w-xs" title="Los filtros ocultan parte de la lista">Quita la búsqueda o los filtros de puesto y tienda para cambiar el orden de la lista.</span>
                     @endif
                 @endif
                 @if(auth()->user()->hasPermission('hr.payroll.upload') || auth()->user()->hasPermission('hr.employees.configure'))
@@ -56,12 +56,15 @@
         </div>
     </header>
 
-    @if($positions->isNotEmpty() || $storesForFilter->isNotEmpty())
     <div class="rounded-2xl bg-white p-4 shadow-soft ring-1 ring-slate-100">
         <form method="GET" action="{{ route('employees.index') }}" class="flex flex-wrap items-end gap-3">
             @if(request('archived'))
             <input type="hidden" name="archived" value="1">
             @endif
+            <label class="block">
+                <span class="text-xs font-semibold text-slate-600">Buscar</span>
+                <input type="search" name="q" value="{{ request('q') }}" placeholder="Nombre, apellidos o nombre completo" class="mt-1 block w-full min-w-[220px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"/>
+            </label>
             <label class="block">
                 <span class="text-xs font-semibold text-slate-600">Puesto</span>
                 <select name="position" class="mt-1 block w-full min-w-[160px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
@@ -81,12 +84,11 @@
                 </select>
             </label>
             <button type="submit" class="rounded-xl bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-900">Filtrar</button>
-            @if(request()->filled('position') || request()->filled('store_id'))
+            @if(request()->filled('position') || request()->filled('store_id') || request()->filled('q'))
             <a href="{{ route('employees.index', request('archived') ? ['archived' => 1] : []) }}" class="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Limpiar filtros</a>
             @endif
         </form>
     </div>
-    @endif
 
     <div class="rounded-2xl bg-white p-4 shadow-soft ring-1 ring-slate-100">
         <p id="reorderStatus" class="mb-2 hidden text-sm text-emerald-600"></p>

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AccountPasswordController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CashWalletController;
 use App\Http\Controllers\CompanyController;
@@ -20,6 +21,7 @@ use App\Http\Controllers\OvertimeController;
 use App\Http\Controllers\OvertimeSettingController;
 use App\Http\Controllers\RingInventoryController;
 use App\Http\Controllers\RoleController;
+use App\Http\Controllers\Settings\AiConnectionSettingsController;
 use App\Http\Controllers\StoreCashReductionController;
 use App\Http\Controllers\StoreController;
 use App\Http\Controllers\TransferController;
@@ -31,9 +33,6 @@ use Illuminate\Support\Facades\Route;
 Route::get('/login', [AuthController::class, 'showLoginForm'])->name('login');
 Route::post('/login', [AuthController::class, 'login']);
 
-Route::get('/register', [AuthController::class, 'showRegisterForm'])->name('register');
-Route::post('/register', [AuthController::class, 'register']);
-
 // Terminal PWA (sin sesión de usuario; auth por device token en API)
 Route::get('/workforce/terminal', \App\Http\Controllers\Workforce\TerminalPageController::class)->name('workforce.terminal');
 
@@ -42,14 +41,17 @@ Route::middleware(['auth', 'active.user'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
     Route::middleware('deny.portal')->group(function () {
-    // Selección de empresa (solo super_admin)
-    Route::get('/company/select', [CompanySelectController::class, 'index'])->name('company.select');
-    Route::post('/company/switch', [CompanySelectController::class, 'switch'])->name('company.switch');
-    Route::post('/company/store', [CompanySelectController::class, 'store'])->name('company.store');
-    Route::post('/company/exit', [CompanySelectController::class, 'exit'])->name('company.exit');
-    Route::post('/company/archive/{company}', [CompanySelectController::class, 'archive'])->name('company.archive');
-    Route::post('/company/restore/{company}', [CompanySelectController::class, 'restore'])->name('company.restore');
-    Route::delete('/company/force-delete/{company}', [CompanySelectController::class, 'forceDelete'])->name('company.force-delete');
+        Route::get('/cuenta/contrasena', [AccountPasswordController::class, 'edit'])->name('account.password.edit');
+        Route::post('/cuenta/contrasena', [AccountPasswordController::class, 'update'])->name('account.password.update');
+
+        // Selección de empresa (solo super_admin)
+        Route::get('/company/select', [CompanySelectController::class, 'index'])->name('company.select');
+        Route::post('/company/switch', [CompanySelectController::class, 'switch'])->name('company.switch');
+        Route::post('/company/store', [CompanySelectController::class, 'store'])->name('company.store');
+        Route::post('/company/exit', [CompanySelectController::class, 'exit'])->name('company.exit');
+        Route::post('/company/archive/{company}', [CompanySelectController::class, 'archive'])->name('company.archive');
+        Route::post('/company/restore/{company}', [CompanySelectController::class, 'restore'])->name('company.restore');
+        Route::delete('/company/force-delete/{company}', [CompanySelectController::class, 'forceDelete'])->name('company.force-delete');
     });
 });
 
@@ -69,6 +71,16 @@ Route::middleware(['auth', 'active.user', 'company', 'deny.portal'])->group(func
     Route::post('employees/{employee}/portal-access', [\App\Http\Controllers\Portal\PortalAccessAdminController::class, 'store'])->name('employees.portal-access.store');
     Route::post('employees/reorder', [EmployeeController::class, 'reorder'])->name('employees.reorder');
     // Archivados: usar {id} para no aplicar route model binding (los eliminados con SoftDeletes darían 404 con {employee})
+    Route::get('employees/changes/uncovered', [\App\Http\Controllers\EmployeeChangeInboxController::class, 'uncovered'])->name('employees.changes.uncovered');
+    Route::get('employees/changes', [\App\Http\Controllers\EmployeeChangeInboxController::class, 'index'])->name('employees.changes.index');
+    Route::get('employees/changes/{change}', [\App\Http\Controllers\EmployeeChangeInboxController::class, 'show'])->whereNumber('change')->name('employees.changes.show');
+    Route::get('employees/changes/{change}/aprobar', [\App\Http\Controllers\EmployeeChangeInboxController::class, 'confirm'])->whereNumber('change')->name('employees.changes.confirm');
+    Route::post('employees/changes/{change}/aprobar', [\App\Http\Controllers\EmployeeChangeInboxController::class, 'approve'])->whereNumber('change')->name('employees.changes.approve');
+    Route::post('employees/changes/{change}/rechazar', [\App\Http\Controllers\EmployeeChangeInboxController::class, 'reject'])->whereNumber('change')->name('employees.changes.reject');
+    Route::post('employees/changes/{change}/valores', [\App\Http\Controllers\EmployeeChangeInboxController::class, 'reveal'])->whereNumber('change')->name('employees.changes.reveal');
+    Route::post('employees/{employee}/iban', [EmployeeController::class, 'revealIban'])->whereNumber('employee')->name('employees.iban.reveal');
+    Route::post('employees/{employee}/iban/guardar', [EmployeeController::class, 'updateIban'])->whereNumber('employee')->name('employees.iban.update');
+    Route::post('employees/{employee}/iban/eliminar', [EmployeeController::class, 'destroyIban'])->whereNumber('employee')->name('employees.iban.destroy');
     Route::post('employees/{id}/restore', [EmployeeController::class, 'restore'])->whereNumber('id')->name('employees.restore');
     Route::delete('employees/{id}/force', [EmployeeController::class, 'forceDestroy'])->whereNumber('id')->name('employees.force-destroy');
     Route::resource('employees', EmployeeController::class);
@@ -228,6 +240,12 @@ Route::middleware(['auth', 'active.user', 'company', 'deny.portal'])->group(func
     // Facturas
     Route::get('/invoices/upload', [InvoiceController::class, 'upload'])->name('invoices.upload');
     Route::post('/invoices/upload', [InvoiceController::class, 'storeFromUpload'])->name('invoices.upload.store');
+    Route::post('/invoices/upload/batch', [InvoiceController::class, 'storeBatch'])->name('invoices.upload.batch');
+    Route::get('/invoices/upload/review', [InvoiceController::class, 'reviewBatch'])->name('invoices.upload.review');
+    Route::post('/invoices/upload/review/{item}/accept', [InvoiceController::class, 'acceptBatchItem'])->name('invoices.upload.batch.accept');
+    Route::post('/invoices/upload/review/{item}/reject', [InvoiceController::class, 'rejectBatchItem'])->name('invoices.upload.batch.reject');
+    Route::post('/invoices/upload/review/cancel', [InvoiceController::class, 'cancelBatch'])->name('invoices.upload.batch.cancel');
+    Route::get('/invoices/upload/review/{item}/file', [InvoiceController::class, 'batchFile'])->name('invoices.upload.batch.file');
     Route::get('/invoices/clear-upload-session', [InvoiceController::class, 'clearUploadSession'])->name('invoices.clear-upload-session');
     Route::resource('invoices', InvoiceController::class);
     Route::get('/invoices/{invoice}/download', [InvoiceController::class, 'download'])->name('invoices.download');
@@ -241,6 +259,11 @@ Route::middleware(['auth', 'active.user', 'company', 'deny.portal'])->group(func
 
     // Ajustes - hubs de módulos (dashboard, facturas, pedidos, clientes…)
     Route::get('/settings/hub/{group}', [\App\Http\Controllers\SettingsHubController::class, 'show'])->name('settings-hub.show');
+
+    // Ajustes - conexión con el proveedor de IA (solo superadministrador)
+    Route::get('/settings/ai-connection', [AiConnectionSettingsController::class, 'edit'])->name('settings.ai-connection.edit');
+    Route::put('/settings/ai-connection', [AiConnectionSettingsController::class, 'update'])->name('settings.ai-connection.update');
+    Route::delete('/settings/ai-connection', [AiConnectionSettingsController::class, 'destroy'])->name('settings.ai-connection.destroy');
 
     // Ajustes - columnas de tablas de pedidos
     Route::get('/settings/orders/table-columns', [\App\Http\Controllers\OrderTableSettingsController::class, 'index'])->name('order-table-settings.index');
@@ -531,6 +554,20 @@ Route::middleware(['auth', 'active.user', 'company', 'deny.portal'])->group(func
     });
 });
 
+Route::prefix('mi')->group(function () {
+    Route::get('/sw.js', [\App\Http\Controllers\Portal\PortalAssetController::class, 'sw'])->name('portal.asset.sw');
+    Route::get('/manifest.webmanifest', [\App\Http\Controllers\Portal\PortalAssetController::class, 'manifest'])->name('portal.asset.manifest');
+    Route::get('/offline.html', [\App\Http\Controllers\Portal\PortalAssetController::class, 'offline'])->name('portal.asset.offline');
+    Route::get('/css/portal.css', [\App\Http\Controllers\Portal\PortalAssetController::class, 'css'])->name('portal.asset.css');
+    Route::get('/icons/icon-192.svg', [\App\Http\Controllers\Portal\PortalAssetController::class, 'icon192'])->name('portal.asset.icon192');
+    Route::get('/icons/icon-512.svg', [\App\Http\Controllers\Portal\PortalAssetController::class, 'icon512'])->name('portal.asset.icon512');
+    Route::get('/icons/icon-192.png', [\App\Http\Controllers\Portal\PortalAssetController::class, 'icon192Png'])->name('portal.asset.icon192.png');
+    Route::get('/icons/icon-512.png', [\App\Http\Controllers\Portal\PortalAssetController::class, 'icon512Png'])->name('portal.asset.icon512.png');
+    Route::get('/icons/icon-maskable-512.png', [\App\Http\Controllers\Portal\PortalAssetController::class, 'iconMaskable512'])->name('portal.asset.icon.maskable');
+    Route::get('/icons/favicon-32.png', [\App\Http\Controllers\Portal\PortalAssetController::class, 'favicon32'])->name('portal.asset.favicon');
+    Route::get('/apple-touch-icon.png', [\App\Http\Controllers\Portal\PortalAssetController::class, 'appleTouch'])->name('portal.asset.apple');
+});
+
 Route::prefix('mi')->middleware('portal.nocache')->group(function () {
     Route::middleware('throttle:10,1')->group(function () {
         Route::get('/login', [\App\Http\Controllers\Portal\PortalSessionController::class, 'create'])->name('portal.login');
@@ -559,7 +596,45 @@ Route::prefix('mi')->middleware('portal.nocache')->group(function () {
         Route::get('/', [\App\Http\Controllers\Portal\PortalHomeController::class, 'home'])->name('portal.home');
         Route::get('/horarios', [\App\Http\Controllers\Portal\PortalHomeController::class, 'horarios'])->name('portal.horarios');
         Route::get('/horas', [\App\Http\Controllers\Portal\PortalHomeController::class, 'horas'])->name('portal.horas');
+        Route::get('/horas/{workday}', [\App\Http\Controllers\Portal\PortalHomeController::class, 'jornada'])
+            ->whereNumber('workday')
+            ->name('portal.horas.show');
         Route::get('/perfil', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfil'])->name('portal.perfil');
+        Route::get('/perfil/personal', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilPersonal'])->name('portal.perfil.personal');
+        Route::get('/perfil/laboral', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilLaboral'])->name('portal.perfil.laboral');
+        Route::get('/perfil/banco', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilBanco'])->name('portal.perfil.banco');
+        Route::get('/perfil/banco/iban', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilIban'])->name('portal.perfil.iban');
+        Route::get('/perfil/documentos', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilDocumentos'])->name('portal.perfil.documentos');
+        Route::get('/perfil/uniforme', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilUniforme'])->name('portal.perfil.uniforme');
+        Route::get('/perfil/seguridad', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilSeguridad'])->name('portal.perfil.seguridad');
+        Route::post('/pin/mostrar', [\App\Http\Controllers\Portal\PortalPinController::class, 'reveal'])->name('portal.pin.reveal');
+        Route::post('/pin/regenerar', [\App\Http\Controllers\Portal\PortalPinController::class, 'regenerate'])->name('portal.pin.regenerate');
+        Route::get('/perfil/aprobaciones', [\App\Http\Controllers\Portal\PortalApprovalController::class, 'index'])->name('portal.approvals.index');
+        Route::get('/perfil/aprobaciones/{change}', [\App\Http\Controllers\Portal\PortalApprovalController::class, 'show'])
+            ->whereNumber('change')
+            ->name('portal.approvals.show');
+        Route::post('/perfil/aprobaciones/{change}/aprobar', [\App\Http\Controllers\Portal\PortalApprovalController::class, 'approve'])
+            ->whereNumber('change')
+            ->name('portal.approvals.approve');
+        Route::post('/perfil/aprobaciones/{change}/rechazar', [\App\Http\Controllers\Portal\PortalApprovalController::class, 'reject'])
+            ->whereNumber('change')
+            ->name('portal.approvals.reject');
+        Route::post('/perfil/aprobaciones/{change}/valores', [\App\Http\Controllers\Portal\PortalApprovalController::class, 'reveal'])
+            ->whereNumber('change')
+            ->name('portal.approvals.reveal');
+        Route::get('/perfil/solicitudes', [\App\Http\Controllers\Portal\PortalChangeController::class, 'index'])->name('portal.perfil.solicitudes');
+        Route::get('/perfil/solicitudes/nueva/{field}', [\App\Http\Controllers\Portal\PortalChangeController::class, 'create'])
+            ->where('field', 'first_name|last_name|birth_date|dni|phone|email|address|social_security|iban|shirt_size|blazer_size|pants_size')
+            ->name('portal.changes.create');
+        Route::post('/perfil/solicitudes/revisar', [\App\Http\Controllers\Portal\PortalChangeController::class, 'review'])->name('portal.changes.review');
+        Route::get('/perfil/solicitudes/revisar', [\App\Http\Controllers\Portal\PortalChangeController::class, 'confirm'])->name('portal.changes.confirm');
+        Route::post('/perfil/solicitudes', [\App\Http\Controllers\Portal\PortalChangeController::class, 'store'])->name('portal.changes.store');
+        Route::get('/perfil/solicitudes/{change}', [\App\Http\Controllers\Portal\PortalChangeController::class, 'show'])
+            ->whereNumber('change')
+            ->name('portal.changes.show');
+        Route::post('/perfil/solicitudes/{change}/cancelar', [\App\Http\Controllers\Portal\PortalChangeController::class, 'cancel'])
+            ->whereNumber('change')
+            ->name('portal.changes.cancel');
         Route::get('/contrasena', [\App\Http\Controllers\Portal\PortalAccountController::class, 'editPassword'])->name('portal.password.edit');
         Route::post('/contrasena', [\App\Http\Controllers\Portal\PortalAccountController::class, 'updatePassword'])->name('portal.password.update');
         Route::post('/salir', [\App\Http\Controllers\Portal\PortalSessionController::class, 'destroy'])->name('portal.logout');

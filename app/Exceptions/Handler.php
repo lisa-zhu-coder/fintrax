@@ -3,6 +3,7 @@
 namespace App\Exceptions;
 
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
+use Illuminate\Http\Exceptions\PostTooLargeException;
 use Throwable;
 
 class Handler extends ExceptionHandler
@@ -45,6 +46,19 @@ class Handler extends ExceptionHandler
     {
         $this->reportable(function (Throwable $e) {
             //
+        });
+
+        $this->renderable(function (PostTooLargeException $exception, $request) {
+            if (! $request->is('invoices/upload', 'invoices/upload/*')) {
+                return null;
+            }
+
+            $message = 'Los archivos pesan demasiado para subirlos juntos. Prueba con menos facturas o con archivos más pequeños.';
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $message], 413);
+            }
+
+            return redirect()->route('invoices.upload', ['aviso' => 'peso']);
         });
     }
 }

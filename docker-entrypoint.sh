@@ -28,7 +28,7 @@ php artisan migrate --force
 if [ ! -f .docker-seeded ]; then
   php artisan db:seed --force
   touch .docker-seeded
-  echo ">>> Datos iniciales cargados (admin / admin123)"
+  echo ">>> Datos iniciales cargados. Crea la primera cuenta con: php artisan user:create-admin USUARIO --password=... --super"
 fi
 
 exec php artisan serve --host=0.0.0.0 --port=8000

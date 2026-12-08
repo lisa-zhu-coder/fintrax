@@ -15,6 +15,12 @@
      data-csrf="{{ csrf_token() }}">
 <style>
   .wf-roles-head, .wf-roles-row { grid-template-columns: 2.75rem minmax(11rem, 1.5fr) 5.5rem minmax(10rem, 1fr) 11rem; }
+  .color-preset[aria-pressed="true"] {
+    box-shadow: 0 0 0 2px #fff, 0 0 0 4px #224D5F;
+  }
+  html.dark .color-preset[aria-pressed="true"] {
+    box-shadow: 0 0 0 2px #1e293b, 0 0 0 4px #e2e8f0;
+  }
 </style>
     <header class="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-soft ring-1 ring-slate-100 dark:ring-slate-700">
         @include('partials.settings-section-tabs', ['group' => 'hr'])
@@ -95,7 +101,7 @@
                                 <div class="color-popover hidden absolute left-0 z-30 mt-2 w-56 rounded-xl bg-white p-3 shadow-lg ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-600">
                                     <div class="mb-2 flex flex-wrap gap-1.5">
                                         @foreach($presetColors as $c)
-                                            <button type="button" class="color-preset h-6 w-6 rounded-full ring-1 ring-black/10" style="background:{{ $c }}" data-color="{{ $c }}" title="{{ $c }}"></button>
+                                            <button type="button" class="color-preset h-7 w-7 rounded-full ring-1 ring-black/10" style="background:{{ $c }}" data-color="{{ $c }}" title="{{ $c }}" aria-label="{{ $c }}" aria-pressed="{{ strtoupper($role->color) === strtoupper($c) ? 'true' : 'false' }}"></button>
                                         @endforeach
                                     </div>
                                     <label class="block text-[11px] font-semibold text-slate-500">Personalizado
@@ -216,14 +222,40 @@
     const hexInput = row.querySelector('.color-hex');
     if (input) input.value = clean;
     if (swatch) { swatch.style.background = clean; swatch.title = clean; }
-    if (custom) custom.value = clean;
+    if (custom) custom.value = clean.toLowerCase();
     if (hexInput) hexInput.value = clean;
+    row.querySelectorAll('.color-preset').forEach((btn) => {
+      btn.setAttribute('aria-pressed', normalizeHex(btn.dataset.color) === clean ? 'true' : 'false');
+    });
     markDirty(row);
+  }
+
+  function placeColorPopover(row) {
+    const pop = row.querySelector('.color-popover');
+    const anchor = row.querySelector('.color-swatch');
+    if (!pop || !anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = 248;
+    let left = rect.left;
+    if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
+    pop.style.position = 'fixed';
+    pop.style.left = Math.max(8, left) + 'px';
+    pop.style.top = (rect.bottom + 8) + 'px';
+    pop.style.width = width + 'px';
+    pop.style.margin = '0';
+    pop.style.zIndex = '80';
+    const bounds = pop.getBoundingClientRect();
+    if (bounds.bottom > window.innerHeight - 8) {
+      pop.style.top = Math.max(8, rect.top - bounds.height - 8) + 'px';
+    }
   }
 
   function bindRow(row) {
     if (!row || row.dataset.bound === '1') return;
     row.dataset.bound = '1';
+    row.querySelectorAll('.color-popover, .stores-popover').forEach((el) => {
+      el.addEventListener('click', (e) => e.stopPropagation());
+    });
 
     row.querySelector('.color-swatch')?.addEventListener('click', (e) => {
       e.preventDefault();
@@ -231,13 +263,18 @@
       const pop = row.querySelector('.color-popover');
       const opening = pop?.classList.contains('hidden');
       closePopovers();
-      if (opening) pop.classList.remove('hidden');
+      if (opening) {
+        pop.classList.remove('hidden');
+        placeColorPopover(row);
+      }
     });
 
     row.querySelectorAll('.color-preset').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
+        e.stopPropagation();
         setColor(row, btn.dataset.color);
+        closePopovers();
       });
     });
     row.querySelector('.color-custom')?.addEventListener('input', (e) => setColor(row, e.target.value));
@@ -288,6 +325,8 @@
 
   page.querySelectorAll('.role-row').forEach(bindRow);
   document.addEventListener('click', () => closePopovers());
+  window.addEventListener('resize', () => closePopovers());
+  page.querySelector('.overflow-x-auto')?.addEventListener('scroll', () => closePopovers());
   page.querySelectorAll('.color-popover, .stores-popover').forEach((el) => {
     el.addEventListener('click', (e) => e.stopPropagation());
   });
@@ -305,7 +344,7 @@
     row.dataset.roleId = 'new';
 
     const presetsHtml = presets.map((c) =>
-      '<button type="button" class="color-preset h-6 w-6 rounded-full ring-1 ring-black/10" style="background:' + c + '" data-color="' + c + '" title="' + c + '"></button>'
+      '<button type="button" class="color-preset h-7 w-7 rounded-full ring-1 ring-black/10" style="background:' + c + '" data-color="' + c + '" title="' + c + '" aria-label="' + c + '" aria-pressed="false"></button>'
     ).join('');
 
     row.innerHTML =
@@ -313,7 +352,7 @@
       '<input type="hidden" name="sort_order" value="0">' +
       '<input type="hidden" name="color" class="role-color-input" value="#25AD9F">' +
       '<div class="relative">' +
-      '<button type="button" class="color-swatch h-7 w-7 rounded-full shadow-sm ring-2 ring-white dark:ring-slate-800" style="background:#25AD9F" title="#25AD9F"></button>' +
+      '<button type="button" class="color-swatch h-7 w-7 rounded-full shadow-sm ring-2 ring-white dark:ring-slate-800" style="background:#25AD9F" title="#25AD9F" aria-label="Elegir color"></button>' +
       '<div class="color-popover hidden absolute left-0 z-30 mt-2 w-56 rounded-xl bg-white p-3 shadow-lg ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-600">' +
       '<div class="mb-2 flex flex-wrap gap-1.5">' + presetsHtml + '</div>' +
       '<label class="block text-[11px] font-semibold text-slate-500">Personalizado<input type="color" class="color-custom mt-1 h-8 w-full cursor-pointer rounded-lg border border-slate-200 dark:border-slate-600" value="#25AD9F"></label>' +
@@ -342,6 +381,7 @@
       checks.appendChild(lab);
     });
     bindRow(row);
+    setColor(row, '#25AD9F');
     row.querySelector('.cancel-new')?.addEventListener('click', () => row.remove());
     row.querySelector('.role-name')?.focus();
   });

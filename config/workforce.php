@@ -8,10 +8,32 @@ return [
     */
     'device_token_bytes' => 32,
     'activation_code_ttl_minutes' => 60,
+    /*
+    | Un PIN mal escrito no identifica a quién lo ha tecleado.
+    | pin_max_attempts ya no bloquea a un empleado por un fallo anónimo.
+    | La fuerza bruta se frena en el terminal: 20 intentos y 30 minutos.
+    */
     'pin_max_attempts' => 5,
     'pin_lock_minutes' => 15,
     'device_pin_max_attempts' => 20,
     'device_pin_lock_minutes' => 30,
+    'pin_reveal_attempt_limit' => 5,
+    'pin_reveal_attempt_decay_seconds' => 900,
+    /*
+    | Claves propias del PIN, distintas de APP_KEY.
+    | En local se generan y se guardan solo en .env.
+    | En Laravel Cloud se definen como variables de entorno del proyecto.
+    | No uses estas claves de desarrollo como claves de producción.
+    | Rotación y recuperación: docs/workforce/pin-cifrado.md
+    */
+    'pin_crypto' => [
+        'version' => (int) env('PIN_KEY_VERSION', 1),
+        'cipher_key' => env('PIN_CIPHER_KEY'),
+        'lookup_key' => env('PIN_LOOKUP_KEY'),
+        'previous_version' => env('PIN_KEY_VERSION_PREVIOUS'),
+        'previous_cipher_key' => env('PIN_CIPHER_KEY_PREVIOUS'),
+        'previous_lookup_key' => env('PIN_LOOKUP_KEY_PREVIOUS'),
+    ],
     'offline_credential_ttl_hours' => 12,
     'sync_max_batch_size' => 100,
     'clock_skew_warning_seconds' => 120,

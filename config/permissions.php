@@ -37,6 +37,7 @@ return [
         'reconcile' => 'Conciliar',
         'reopen' => 'Reabrir',
         'publish' => 'Publicar',
+        'company' => 'Alcance de toda la empresa',
     ],
 
     'modules' => [
@@ -145,6 +146,43 @@ return [
                     'create', 'edit', 'delete', 'configure',
                     'archived_restore', 'archived_permanent_delete',
                 ]],
+                [
+                    'key' => 'employee_bank',
+                    'label' => 'IBAN de empleados',
+                    'actions' => ['view', 'edit', 'company'],
+                    'action_labels' => [
+                        'view' => 'Consultar el IBAN',
+                        'edit' => 'Modificar el IBAN en la ficha',
+                        'company' => 'Alcance de toda la empresa',
+                    ],
+                ],
+                [
+                    'key' => 'employee_changes_personal',
+                    'label' => 'Solicitudes de datos personales',
+                    'actions' => ['review', 'company'],
+                    'action_labels' => [
+                        'review' => 'Revisar solicitudes de datos personales',
+                        'company' => 'Alcance de toda la empresa',
+                    ],
+                ],
+                [
+                    'key' => 'employee_changes_bank',
+                    'label' => 'Solicitudes de IBAN',
+                    'actions' => ['review', 'company'],
+                    'action_labels' => [
+                        'review' => 'Revisar solicitudes de IBAN',
+                        'company' => 'Alcance de toda la empresa',
+                    ],
+                ],
+                [
+                    'key' => 'employee_changes_uniform',
+                    'label' => 'Solicitudes de uniforme',
+                    'actions' => ['review', 'company'],
+                    'action_labels' => [
+                        'review' => 'Revisar solicitudes de tallas',
+                        'company' => 'Alcance de toda la empresa',
+                    ],
+                ],
                 ['key' => 'documents', 'label' => 'Cuadro de documentos', 'actions' => ['view', 'upload', 'edit', 'delete']],
                 ['key' => 'payroll', 'label' => 'Nóminas', 'actions' => ['view', 'upload', 'delete', 'send']],
                 ['key' => 'overtime', 'label' => 'Horas extras', 'actions' => ['view_own', 'view_store', 'create', 'edit', 'delete']],

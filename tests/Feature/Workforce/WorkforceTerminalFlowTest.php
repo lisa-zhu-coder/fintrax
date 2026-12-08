@@ -60,7 +60,19 @@ class WorkforceTerminalFlowTest extends TestCase
 
     public function test_terminal_page_loads(): void
     {
-        $this->get('/workforce/terminal')->assertOk()->assertSee('Fintrax Workforce', false);
+        $this->get('/workforce/terminal')
+            ->assertOk()
+            ->assertSee('Fintrax Terminal', false)
+            ->assertSee('workforce/apple-touch-icon.png', false);
+
+        $manifest = json_decode(file_get_contents(public_path('workforce/manifest.webmanifest')), true);
+        $this->assertSame('Fintrax Terminal', $manifest['name']);
+        $this->assertSame('Fintrax Terminal', $manifest['short_name']);
+        $this->assertSame('/workforce/terminal', $manifest['start_url']);
+        $this->assertSame('/workforce/', $manifest['scope']);
+        $this->assertSame('/workforce/icons/icon-192.png', $manifest['icons'][0]['src']);
+        $this->assertSame('/workforce/icons/icon-512.png', $manifest['icons'][1]['src']);
+        $this->assertNotSame('/apple-touch-icon.png', $manifest['icons'][0]['src']);
     }
 
     public function test_bootstrap_exposes_offline_flags_disabled(): void

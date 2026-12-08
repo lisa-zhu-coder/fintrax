@@ -75,4 +75,25 @@ class AuthTest extends TestCase
 
         $response->assertRedirect('/login');
     }
+
+    public function test_public_registration_and_automatic_admin_are_closed(): void
+    {
+        $this->get('/register')->assertNotFound();
+        $this->post('/register', [
+            'username' => 'intruso',
+            'name' => 'Intruso',
+            'password' => 'clave-intrusa-1',
+            'password_confirmation' => 'clave-intrusa-1',
+        ])->assertNotFound();
+
+        $before = User::count();
+        $this->post('/login', [
+            'username' => 'admin',
+            'password' => 'clave-que-no-crea-cuentas',
+        ])->assertSessionHasErrors();
+
+        $this->assertGuest();
+        $this->assertSame($before, User::count());
+        $this->assertNull(User::query()->where('username', 'admin')->first());
+    }
 }

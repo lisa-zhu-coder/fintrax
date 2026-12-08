@@ -32,7 +32,10 @@ class PortalAccountController extends Controller
 
         $user = $this->access->acceptLink($token, PortalAccessToken::PURPOSE_INVITE, $data['password']);
 
-        return $this->loginAccepted($request, $user);
+        return view('portal.activated', [
+            'username' => $user->username,
+            'loginUrl' => route('portal.login'),
+        ]);
     }
 
     public function recoveryForm()
@@ -85,20 +88,26 @@ class PortalAccountController extends Controller
 
     public function updatePassword(Request $request)
     {
-        $data = $request->validate([
-            'current_password' => 'required|string',
-            'password' => PortalAccessService::passwordRules(),
-        ]);
+        $forced = (bool) $request->user()->must_change_password;
+        $data = $request->validate(
+            PortalAccessService::passwordChangeRules(),
+            PortalAccessService::passwordChangeMessages(),
+        );
 
         $this->access->changePassword($request->user(), $data['current_password'], $data['password']);
+        $request->session()->regenerate();
+        \App\Http\Middleware\AuthenticatePasswordSession::storeCurrent($request);
 
-        return redirect()->route('portal.home')->with('status', 'Contraseña actualizada.');
+        $target = $forced ? route('portal.home') : route('portal.password.edit');
+
+        return redirect()->to($target)->with('status', PortalAccessService::PASSWORD_UPDATED);
     }
 
     private function loginAccepted(Request $request, $user)
     {
         Auth::login($user, false);
         $request->session()->regenerate();
+        \App\Http\Middleware\AuthenticatePasswordSession::storeCurrent($request);
         $employee = $this->identity->resolve($user);
         if ($user->isPortalEmployee()) {
             $request->session()->put('company_id', (int) $employee->company_id);

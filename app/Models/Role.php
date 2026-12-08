@@ -125,8 +125,11 @@ class Role extends Model
             return true;
         }
 
-        // Workforce no hereda view/edit/delete/export genéricos. Hace falta la clave concreta.
-        if (str_starts_with($permission, 'hr.workforce_') || str_starts_with($permission, 'settings.workforce_')) {
+        // Workforce, el IBAN y las solicitudes no heredan view/edit genéricos.
+        if (str_starts_with($permission, 'hr.workforce_')
+            || str_starts_with($permission, 'settings.workforce_')
+            || str_starts_with($permission, 'hr.employee_bank.')
+            || str_starts_with($permission, 'hr.employee_changes_')) {
             return false;
         }
 

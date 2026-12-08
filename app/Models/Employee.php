@@ -12,18 +12,21 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Employee extends Model
 {
-    use SoftDeletes, BelongsToCompany;
-    
+    use BelongsToCompany, SoftDeletes;
+
     protected $fillable = [
         'company_id',
         'sort_order',
         'full_name',
+        'first_name',
+        'last_name',
         'dni',
         'phone',
         'email',
         'street',
         'postal_code',
         'city',
+        'birth_date',
         'position',
         'job_position_id',
         'hours',
@@ -44,6 +47,7 @@ class Employee extends Model
         'hours' => 'decimal:2',
         'start_date' => 'date',
         'end_date' => 'date',
+        'birth_date' => 'date',
         'gross_salary' => 'decimal:2',
         'net_salary' => 'decimal:2',
         'additional_hour_rate' => 'decimal:2',
@@ -59,10 +63,11 @@ class Employee extends Model
             if ($value === '' || $value === null) {
                 return null;
             }
-            if (is_string($value) && !is_numeric($value)) {
+            if (is_string($value) && ! is_numeric($value)) {
                 return null;
             }
         }
+
         return parent::castAttribute($key, $value);
     }
 
@@ -79,11 +84,60 @@ class Employee extends Model
         return mb_convert_case($collapsed, MB_CASE_TITLE, 'UTF-8');
     }
 
+    public static function composeFullName(string $firstName, string $lastName): string
+    {
+        return self::normalizeFullName(trim($firstName).' '.trim($lastName));
+    }
+
+    /**
+     * Los formularios solo editan nombre y apellidos.
+     * full_name se reescribe cuando los dos tienen valor; si falta uno, se conserva el anterior.
+     *
+     * @return array{first_name: ?string, last_name: ?string, full_name?: string}
+     */
+    public static function officialNameAttributes(?string $firstName, ?string $lastName): array
+    {
+        $first = self::normalizeNamePart($firstName);
+        $last = self::normalizeNamePart($lastName);
+        $attributes = [
+            'first_name' => $first,
+            'last_name' => $last,
+        ];
+        if ($first !== null && $last !== null) {
+            $attributes['full_name'] = self::composeFullName($first, $last);
+        }
+
+        return $attributes;
+    }
+
     protected function fullName(): Attribute
     {
         return Attribute::make(
             set: fn (?string $value) => self::normalizeFullName($value),
         );
+    }
+
+    protected function firstName(): Attribute
+    {
+        return Attribute::make(
+            set: fn (?string $value) => self::normalizeNamePart($value),
+        );
+    }
+
+    protected function lastName(): Attribute
+    {
+        return Attribute::make(
+            set: fn (?string $value) => self::normalizeNamePart($value),
+        );
+    }
+
+    private static function normalizeNamePart(?string $value): ?string
+    {
+        if ($value === null || trim($value) === '') {
+            return null;
+        }
+
+        return self::normalizeFullName($value);
     }
 
     public function user(): BelongsTo

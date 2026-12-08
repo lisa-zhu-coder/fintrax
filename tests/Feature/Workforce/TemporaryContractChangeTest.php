@@ -310,7 +310,8 @@ class TemporaryContractChangeTest extends TestCase
         $this->actingAs($user)
             ->withSession(['company_id' => $this->company->id])
             ->put(route('employees.update', $employee), [
-                'full_name' => 'Ana Actualizada',
+                'first_name' => 'Ana',
+                'last_name' => 'Actualizada',
                 'dni' => '12345678A',
                 'job_position_id' => $job->id,
                 'start_date' => '2026-01-01',

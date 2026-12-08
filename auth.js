@@ -71,29 +71,7 @@ class AuthManager {
   }
 
   createDefaultAdmin() {
-    // Verificar que no exista ya un usuario admin
-    if (this.users && this.users.find(u => u.username === 'admin')) {
-      console.log('Usuario admin ya existe');
-      return;
-    }
-    
-    // Asegurar que this.users sea un array
-    if (!Array.isArray(this.users)) {
-      this.users = [];
-    }
-    
-    const adminUser = {
-      id: 'admin-' + Date.now(),
-      username: 'admin',
-      password: this.hashPassword('admin123'), // Contraseña por defecto
-      role: 'admin',
-      assignedStores: null, // null = acceso a todas las tiendas, array = tiendas específicas
-      name: 'Administrador',
-      createdAt: new Date().toISOString()
-    };
-    this.users.push(adminUser);
-    this.saveUsers();
-    console.log('Usuario admin por defecto creado. Usuario:', adminUser.username, 'Contraseña: admin123');
+    // El prototipo ya no crea una cuenta con contraseña fija.
   }
 
   hashPassword(password) {

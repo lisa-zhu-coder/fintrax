@@ -9,7 +9,7 @@ cd /Users/lisazhu/miramira-dashboard
 ./ver-proyecto.sh
 ```
 
-Abre **http://127.0.0.1:8000**, inicia sesión con **admin** / **admin123** y explora:
+Abre **http://127.0.0.1:8000** e inicia sesión con la cuenta creada mediante `php artisan user:create-admin`. No hay contraseña por defecto. Explora:
 - **Dashboard** (gráficas, resumen)
 - **Registros** → Añadir → **Cierre diario** (conteo, Shopify POS, etc.)
 - **Pedidos**, **Empleados**, **Usuarios**, **Empresa**

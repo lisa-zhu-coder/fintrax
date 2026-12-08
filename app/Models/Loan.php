@@ -44,18 +44,51 @@ class Loan extends Model
     ];
 
     /**
+     * Cadenas vacías o no numéricas en la base se leen como null.
+     * Si no, el cast decimal lanza "Unable to cast value to a decimal".
+     */
+    protected function castAttribute($key, $value)
+    {
+        if (in_array($key, self::decimalAttributes(), true)) {
+            if ($value === '' || $value === null) {
+                return null;
+            }
+            if (is_string($value) && ! is_numeric($value)) {
+                return null;
+            }
+        }
+
+        return parent::castAttribute($key, $value);
+    }
+
+    /**
      * Setter: evita cadenas vacías en campos decimal/integer para no romper el cast.
      */
     public function setAttribute($key, $value)
     {
-        $decimalKeys = ['interest_rate', 'opening_fee', 'interest_spread', 'interest_floor', 'interest_cap'];
-        if (in_array($key, $decimalKeys, true) && $value === '') {
+        if (in_array($key, self::decimalAttributes(), true) && ($value === '' || (is_string($value) && ! is_numeric($value)))) {
             $value = null;
         }
         if ($key === 'term_months' && $value === '') {
             $value = null;
         }
+
         return parent::setAttribute($key, $value);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function decimalAttributes(): array
+    {
+        return [
+            'principal_amount',
+            'interest_rate',
+            'interest_spread',
+            'interest_floor',
+            'interest_cap',
+            'opening_fee',
+        ];
     }
 
     public function company(): BelongsTo

@@ -35,6 +35,11 @@
       || '/workforce/icons/fintrax-logo.svg';
   }
 
+  function terminalIconUrl() {
+    return (window.WORKFORCE_CONFIG && window.WORKFORCE_CONFIG.iconUrl)
+      || '/workforce/icons/icon-192.svg';
+  }
+
   function brandMarkHtml({ large = false, centered = false } = {}) {
     const sizeClass = large ? ' wf-logo-lg' : '';
     const mark = `
@@ -521,15 +526,18 @@
 
     if (state.screen === 'activate') {
       root.innerHTML = `
-        ${flash}
-        <div class="wf-card max-w-lg mx-auto">
-          ${brandMarkHtml({ large: true, centered: true })}
-          <p class="wf-sub text-center">Activación del terminal</p>
-          <label class="wf-label">Código de activación</label>
-          <input id="wf-activation-code" class="wf-input" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX" ${state.busy ? 'disabled' : ''}/>
-          <button type="button" class="wf-btn wf-btn-primary mt-4 w-full" id="wf-btn-activate" ${state.busy ? 'disabled' : ''}>Activar iPad</button>
-          <p class="wf-hint mt-4">Solicita el código a un administrador de Fintrax. No uses credenciales personales.</p>
-          <div class="wf-theme-row">${themeSwitcherHtml()}</div>
+        <div class="wf-access-theme">${themeSwitcherHtml()}</div>
+        <div class="wf-card wf-access-card">
+          <div class="wf-access-brand">
+            <img class="wf-access-logo" src="${escapeHtml(terminalIconUrl())}" alt="" width="80" height="80">
+            <h1>Fintrax</h1>
+            <p>Terminal</p>
+          </div>
+          ${flash}
+          <label class="wf-access-label" for="wf-activation-code">Código de activación</label>
+          <input id="wf-activation-code" class="wf-input wf-access-input" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX" ${state.busy ? 'disabled' : ''}/>
+          <button type="button" class="wf-btn wf-btn-primary wf-access-submit" id="wf-btn-activate" ${state.busy ? 'disabled' : ''}>Activar iPad</button>
+          <p class="wf-access-note">Solicita el código a un administrador de Fintrax. No uses credenciales personales.</p>
         </div>`;
       el('wf-btn-activate')?.addEventListener('click', activate);
       bindThemeSwitcher(root);

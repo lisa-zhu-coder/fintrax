@@ -70,7 +70,7 @@ php artisan migrate --force
 echo ""
 
 # 7. Seeder
-echo "▶ Cargando datos iniciales (admin / admin123)..."
+echo "▶ Cargando datos iniciales..."
 php artisan db:seed --force
 echo ""
 
@@ -79,8 +79,8 @@ echo "=========================================="
 echo "  Abre en el navegador:"
 echo "  http://127.0.0.1:8000"
 echo ""
-echo "  Login: admin"
-echo "  Contraseña: admin123"
+echo "  La primera cuenta se crea con:"
+echo "  php artisan user:create-admin USUARIO --password=... --super"
 echo "=========================================="
 echo ""
 php artisan serve

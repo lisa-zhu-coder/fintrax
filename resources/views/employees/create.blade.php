@@ -1,430 +1,470 @@
 @extends('layouts.app')
 
-@section('title', 'Añadir Empleado')
+@section('title', 'Nuevo empleado')
 
 @section('content')
-@php $oldInput = $oldInput ?? []; @endphp
-<div class="space-y-6">
-    <header class="rounded-2xl bg-white p-4 shadow-soft ring-1 ring-slate-100">
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-lg font-semibold">Añadir Empleado</h1>
-                <p class="text-sm text-slate-500">Completa todos los datos del nuevo empleado</p>
+@php
+    $oldInput = $oldInput ?? [];
+    $val = function (string $key, $default = '') use ($oldInput) {
+        return $oldInput[$key] ?? old($key, $default);
+    };
+    $canOfferIban = (bool) ($canOfferIban ?? false);
+    $canViewSalary = auth()->user()->hasPermission('hr.employees.view_salary_store');
+    $createTabs = [
+        ['id' => 'personales', 'label' => 'Datos personales'],
+        ['id' => 'laborales', 'label' => 'Datos laborales'],
+    ];
+    if ($canOfferIban) {
+        $createTabs[] = ['id' => 'banco', 'label' => 'Datos bancarios'];
+    }
+    $createTabs[] = ['id' => 'acceso', 'label' => 'Acceso de usuario'];
+    $tabIds = array_column($createTabs, 'id');
+    $fieldTabs = [
+        'first_name' => 'personales',
+        'last_name' => 'personales',
+        'dni' => 'personales',
+        'phone' => 'personales',
+        'email' => 'personales',
+        'street' => 'personales',
+        'postal_code' => 'personales',
+        'city' => 'personales',
+        'birth_date' => 'personales',
+        'social_security' => 'personales',
+        'job_position_id' => 'laborales',
+        'position' => 'laborales',
+        'hours' => 'laborales',
+        'start_date' => 'laborales',
+        'end_date' => 'laborales',
+        'contract_profile_id' => 'laborales',
+        'contract_valid_from' => 'laborales',
+        'weekly_hours_override' => 'laborales',
+        'use_custom_hours' => 'laborales',
+        'shirt_size' => 'laborales',
+        'blazer_size' => 'laborales',
+        'pants_size' => 'laborales',
+        'gross_salary' => 'laborales',
+        'net_salary' => 'laborales',
+        'additional_hour_rate' => 'laborales',
+        'iban' => 'banco',
+        'user_id' => 'acceso',
+    ];
+    $initialTab = 'personales';
+    if ($errors->any()) {
+        foreach ($errors->keys() as $key) {
+            $tab = str_starts_with((string) $key, 'store_ids') ? 'laborales' : ($fieldTabs[$key] ?? null);
+            if ($tab && in_array($tab, $tabIds, true)) {
+                $initialTab = $tab;
+                break;
+            }
+        }
+    }
+    $createBlocked = count($stores) === 0 || $jobPositions->isEmpty();
+    $checkedStores = array_map('strval', (array) ($oldInput['store_ids'] ?? old('store_ids', [])));
+    $previewFirst = $val('first_name');
+    $previewLast = $val('last_name');
+    $labelClass = 'ef-label';
+    $inputClass = 'ef-input';
+@endphp
+<div class="space-y-4" id="employee-create">
+    @include('employees.partials.file-chrome')
+    <header class="ef-hero px-4 py-3">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div class="min-w-0">
+                <h1 class="text-xl font-semibold tracking-tight text-[#224D5F] dark:text-slate-100">Nuevo empleado</h1>
+                <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">{{ $companyName ?: 'Sin empresa' }}</p>
             </div>
-            <a href="{{ route('employees.index') }}" class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-                ← Volver
-            </a>
+            <div class="flex shrink-0 flex-wrap items-center gap-2" id="employee-create-actions">
+                <a href="{{ route('employees.index') }}" class="ef-btn-secondary">Cancelar</a>
+                <button type="submit" form="employeeForm" class="ef-btn-primary" data-employee-create @disabled($createBlocked)>Crear empleado</button>
+            </div>
         </div>
     </header>
 
-    <div class="rounded-2xl bg-white p-6 shadow-soft ring-1 ring-slate-100">
+    <div class="ef-tabs" role="tablist" aria-label="Secciones del alta">
+        @foreach($createTabs as $tab)
+        <button type="button"
+            role="tab"
+            id="create-tab-{{ $tab['id'] }}"
+            data-create-tab="{{ $tab['id'] }}"
+            aria-controls="create-{{ $tab['id'] }}"
+            aria-selected="{{ $initialTab === $tab['id'] ? 'true' : 'false' }}"
+            tabindex="{{ $initialTab === $tab['id'] ? '0' : '-1' }}"
+            class="ef-tab">
+            {{ $tab['label'] }}
+        </button>
+        @endforeach
+    </div>
+
+    <form method="POST" action="{{ route('employees.store') }}" id="employeeForm">
+        @csrf
+
         @if ($errors->any())
-            <div class="mb-6 rounded-xl border border-rose-200 bg-rose-50 p-4">
-                <div class="flex items-start gap-3">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="text-rose-600 mt-0.5">
-                        <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
-                        <path d="M12 8v4M12 16h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                    </svg>
-                    <div class="flex-1">
-                        <h3 class="text-sm font-semibold text-rose-900 mb-2">Errores de validación:</h3>
-                        <ul class="list-disc list-inside text-sm text-rose-800 space-y-1">
-                            @foreach ($errors->all() as $error)
-                                <li>{{ $error }}</li>
-                            @endforeach
-                        </ul>
+            <div role="alert" class="ef-alert">
+                <p class="font-semibold">No se ha creado el empleado</p>
+                <ul class="mt-1 list-disc space-y-0.5 pl-4">
+                    @foreach ($errors->all() as $error)
+                        <li>{{ $error }}</li>
+                    @endforeach
+                </ul>
+            </div>
+        @endif
+
+        <div class="ef-card ef-pad">
+            <div data-create-panel="personales" id="create-personales" class="{{ $initialTab === 'personales' ? '' : 'hidden' }}" @if($initialTab !== 'personales') hidden @endif>
+                <h2 class="ef-title">Datos personales</h2>
+                <div class="ef-fields">
+                    <label class="block">
+                        <span class="{{ $labelClass }}">Nombre</span>
+                        <input type="text" name="first_name" value="{{ $val('first_name') }}" required class="{{ $inputClass }}"/>
+                        @error('first_name')<span class="ef-error">{{ $message }}</span>@enderror
+                    </label>
+                    <label class="block">
+                        <span class="{{ $labelClass }}">Apellidos</span>
+                        <input type="text" name="last_name" value="{{ $val('last_name') }}" required class="{{ $inputClass }}"/>
+                        @error('last_name')<span class="ef-error">{{ $message }}</span>@enderror
+                    </label>
+                    <p id="officialNamePreview" class="ef-help sm:col-span-2">
+                        @if($previewFirst && $previewLast)
+                            Nombre completo: {{ \App\Models\Employee::composeFullName($previewFirst, $previewLast) }}
+                        @else
+                            El nombre completo se genera al completar nombre y apellidos.
+                        @endif
+                    </p>
+                    <label class="block">
+                        <span class="{{ $labelClass }}">Fecha de nacimiento</span>
+                        <input type="date" name="birth_date" value="{{ $val('birth_date') }}" max="{{ now()->toDateString() }}" class="{{ $inputClass }}"/>
+                        @error('birth_date')<span class="ef-error">{{ $message }}</span>@enderror
+                    </label>
+                    <label class="block">
+                        <span class="{{ $labelClass }}">DNI/NIE</span>
+                        <input type="text" name="dni" value="{{ $val('dni') }}" required class="{{ $inputClass }}"/>
+                        @error('dni')<span class="ef-error">{{ $message }}</span>@enderror
+                    </label>
+                    <label class="block">
+                        <span class="{{ $labelClass }}">Teléfono</span>
+                        <input type="tel" name="phone" value="{{ $val('phone') }}" class="{{ $inputClass }}"/>
+                        @error('phone')<span class="ef-error">{{ $message }}</span>@enderror
+                    </label>
+                    <label class="block">
+                        <span class="{{ $labelClass }}">Correo electrónico</span>
+                        <input type="email" name="email" value="{{ $val('email') }}" class="{{ $inputClass }}"/>
+                        @error('email')<span class="ef-error">{{ $message }}</span>@enderror
+                    </label>
+                    <div class="ef-group sm:col-span-2">
+                        <h3 class="ef-subtitle">Dirección</h3>
+                        <div class="ef-fields">
+                            <label class="block sm:col-span-2">
+                                <span class="{{ $labelClass }}">Calle</span>
+                                <input type="text" name="street" value="{{ $val('street') }}" class="{{ $inputClass }}"/>
+                                @error('street')<span class="ef-error">{{ $message }}</span>@enderror
+                            </label>
+                            <label class="block">
+                                <span class="{{ $labelClass }}">Código postal</span>
+                                <input type="text" name="postal_code" value="{{ $val('postal_code') }}" class="{{ $inputClass }}"/>
+                                @error('postal_code')<span class="ef-error">{{ $message }}</span>@enderror
+                            </label>
+                            <label class="block">
+                                <span class="{{ $labelClass }}">Ciudad</span>
+                                <input type="text" name="city" value="{{ $val('city') }}" class="{{ $inputClass }}"/>
+                                @error('city')<span class="ef-error">{{ $message }}</span>@enderror
+                            </label>
+                        </div>
+                    </div>
+                    <div class="ef-group sm:col-span-2">
+                        <h3 class="ef-subtitle">Seguridad Social</h3>
+                        <label class="block sm:max-w-[calc(50%-0.875rem)]">
+                            <span class="{{ $labelClass }}">Número de Seguridad Social</span>
+                            <input type="text" name="social_security" value="{{ $val('social_security') }}" class="{{ $inputClass }}"/>
+                            @error('social_security')<span class="ef-error">{{ $message }}</span>@enderror
+                        </label>
                     </div>
                 </div>
             </div>
-        @endif
-        
-        <form method="POST" action="{{ route('employees.store') }}" class="space-y-6" id="employeeForm">
-            @csrf
-            
-            <!-- Información Personal -->
-            <div class="rounded-xl border-2 border-blue-100 bg-blue-50/30 p-4 ring-1 ring-blue-100">
-                <div class="mb-4 flex items-center gap-2">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="text-blue-700">
-                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                        <circle cx="12" cy="7" r="4" stroke="currentColor" stroke-width="2"/>
-                    </svg>
-                    <span class="text-sm font-semibold text-blue-900">Información Personal</span>
-                </div>
-                <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Nombre completo *</span>
-                        <input type="text" name="full_name" value="{{ $oldInput['full_name'] ?? old('full_name') }}" required class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">DNI *</span>
-                        <input type="text" name="dni" value="{{ $oldInput['dni'] ?? old('dni') }}" required class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Número de teléfono</span>
-                        <input type="tel" name="phone" value="{{ $oldInput['phone'] ?? old('phone') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Correo electrónico</span>
-                        <input type="email" name="email" value="{{ $oldInput['email'] ?? old('email') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block md:col-span-2">
-                        <span class="text-xs font-semibold text-slate-700">Calle</span>
-                        <input type="text" name="street" value="{{ $oldInput['street'] ?? old('street') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Código postal</span>
-                        <input type="text" name="postal_code" value="{{ $oldInput['postal_code'] ?? old('postal_code') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Ciudad</span>
-                        <input type="text" name="city" value="{{ $oldInput['city'] ?? old('city') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                </div>
-            </div>
 
-            <!-- Asociación de Usuario -->
-            <div class="rounded-xl border-2 border-brand-100 bg-brand-50/30 p-4 ring-1 ring-brand-100">
-                <div class="mb-4 flex items-center gap-2">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="text-brand-700">
-                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                        <circle cx="9" cy="7" r="4" stroke="currentColor" stroke-width="2"/>
-                        <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                    </svg>
-                    <span class="text-sm font-semibold text-brand-900">Cuenta de Usuario</span>
-                </div>
-                <div class="flex gap-2 items-end">
-                    <label class="block flex-1">
-                        <span class="text-xs font-semibold text-slate-700">Usuario asociado</span>
-                        <select name="user_id" id="employeeUserId" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4">
-                            <option value="">Sin usuario asignado</option>
-                            @foreach($users as $user)
-                                <option value="{{ $user->id }}" {{ ($oldInput['user_id'] ?? old('user_id')) == $user->id ? 'selected' : '' }}>{{ $user->name }} ({{ $user->role->name }})</option>
-                            @endforeach
-                        </select>
-                    </label>
-                    <button type="button" id="openNewUserModal" class="rounded-xl border border-brand-600 bg-white px-4 py-2 text-sm font-semibold text-brand-600 hover:bg-brand-50 whitespace-nowrap">
-                        + Crear usuario nuevo
-                    </button>
-                </div>
-                <div class="mt-1 text-xs text-slate-500">Asocia este empleado con una cuenta de usuario del sistema o crea una nueva.</div>
-            </div>
-
-            <!-- Información Laboral -->
-            <div class="rounded-xl border-2 border-emerald-100 bg-emerald-50/30 p-4 ring-1 ring-emerald-100">
-                <div class="mb-4 flex items-center gap-2">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="text-emerald-700">
-                        <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0Z" stroke="currentColor" stroke-width="2"/>
-                        <circle cx="12" cy="10" r="3" stroke="currentColor" stroke-width="2"/>
-                    </svg>
-                    <span class="text-sm font-semibold text-emerald-900">Información Laboral</span>
-                </div>
-                <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <label class="block md:col-span-2">
-                        <span class="text-xs font-semibold text-slate-700">Puesto *</span>
+            <div data-create-panel="laborales" id="create-laborales" class="{{ $initialTab === 'laborales' ? '' : 'hidden' }}" @if($initialTab !== 'laborales') hidden @endif>
+                <h2 class="ef-title">Datos laborales</h2>
+                <div class="ef-fields">
+                    <label class="block sm:col-span-2">
+                        <span class="{{ $labelClass }}">Puesto</span>
                         @if($jobPositions->isEmpty())
-                            <div class="mt-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                            <div class="ef-alert">
                                 No hay puestos definidos.
                                 @if(auth()->user()->hasPermission('settings.job_positions.manage'))
-                                <a href="{{ route('job-positions-settings.index') }}" class="font-semibold text-brand-700 underline hover:text-brand-800">Crea puestos en Ajustes</a>
+                                <a href="{{ route('job-positions-settings.index') }}" class="font-semibold underline">Crea puestos en Ajustes</a>
                                 @else
-                                Pide a un administrador que defina los puestos en <strong>Ajustes → Puestos de empleado</strong>.
+                                Pide a un administrador que defina los puestos en Ajustes → Puestos de empleado.
                                 @endif
                             </div>
                         @else
-                            <select name="job_position_id" required class="mt-1 w-full max-w-md rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4">
-                                <option value="">— Seleccionar puesto —</option>
+                            <select name="job_position_id" required class="{{ $inputClass }}">
+                                <option value="">Seleccionar puesto</option>
                                 @foreach($jobPositions as $jp)
-                                <option value="{{ $jp->id }}" @selected((string)($oldInput['job_position_id'] ?? old('job_position_id')) === (string)$jp->id)>{{ $jp->name }}</option>
+                                <option value="{{ $jp->id }}" @selected((string) $val('job_position_id') === (string) $jp->id)>{{ $jp->name }}</option>
                                 @endforeach
                             </select>
                             @if(auth()->user()->hasPermission('settings.job_positions.manage'))
-                            <p class="mt-1 text-xs text-slate-500"><a href="{{ route('job-positions-settings.index') }}" class="text-brand-600 hover:underline">Gestionar puestos</a></p>
+                            <p class="ef-help"><a href="{{ route('job-positions-settings.index') }}" class="font-semibold text-[#1F8F84] hover:underline dark:text-[#7ddecf]">Gestionar puestos</a></p>
                             @endif
                         @endif
+                        @error('job_position_id')<span class="ef-error">{{ $message }}</span>@enderror
+                    </label>
+                    <div class="ef-group sm:col-span-2">
+                        <h3 class="ef-subtitle">Empresa y establecimientos</h3>
+                        <p class="ef-value">{{ $companyName ?: 'Sin empresa' }}</p>
+                        @if(count($stores) === 0)
+                            <div class="ef-alert">
+                                <p>No hay tiendas disponibles. Crea al menos una tienda antes de dar de alta un empleado.</p>
+                                <a href="{{ route('company.show') }}" class="mt-1 inline-block font-semibold underline">Ir a Empresa</a>
+                            </div>
+                        @else
+                            <div class="space-y-2">
+                                @foreach($stores as $store)
+                                <label class="flex items-center gap-2">
+                                    <input type="checkbox" name="store_ids[]" value="{{ $store->id }}" class="employeeStoreCheckbox" {{ in_array((string) $store->id, $checkedStores, true) ? 'checked' : '' }}/>
+                                    <span class="text-sm text-slate-700 dark:text-slate-200">{{ $store->name }}</span>
+                                </label>
+                                @endforeach
+                            </div>
+                            <div id="employeeStoresError" class="mt-1 hidden text-xs text-rose-700 dark:text-rose-300">Debe seleccionar al menos una tienda</div>
+                            @error('store_ids')<span class="ef-error">{{ $message }}</span>@enderror
+                            @error('store_ids.*')<span class="ef-error">{{ $message }}</span>@enderror
+                        @endif
+                    </div>
+                    <label class="block">
+                        <span class="{{ $labelClass }}">Fecha de inicio</span>
+                        <input type="date" name="start_date" value="{{ $val('start_date') }}" required class="{{ $inputClass }}"/>
+                        @error('start_date')<span class="ef-error">{{ $message }}</span>@enderror
+                    </label>
+                    <label class="block">
+                        <span class="{{ $labelClass }}">Fecha de finalización</span>
+                        <input type="date" name="end_date" value="{{ $val('end_date') }}" class="{{ $inputClass }}"/>
+                        @error('end_date')<span class="ef-error">{{ $message }}</span>@enderror
                     </label>
                     @include('employees.partials.labor-contract-fields', [
                         'mode' => 'create',
-                        'oldInput' => $oldInput ?? [],
-                        'employeeHours' => $oldInput['hours'] ?? old('hours'),
+                        'oldInput' => $oldInput,
+                        'employeeHours' => $val('hours'),
                         'contractFeatureEnabled' => $contractFeatureEnabled ?? true,
                         'canAssignContract' => $canAssignContract ?? false,
                         'contractProfiles' => $contractProfiles ?? collect(),
                         'currentContract' => null,
                         'contractHistory' => collect(),
                     ])
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Fecha de inicio *</span>
-                        <input type="date" name="start_date" value="{{ $oldInput['start_date'] ?? old('start_date') }}" required class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Fecha de finalización</span>
-                        <input type="date" name="end_date" value="{{ $oldInput['end_date'] ?? old('end_date') }}" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block md:col-span-2">
-                        <span class="text-xs font-semibold text-slate-700">Tiendas a las que pertenece *</span>
-                        @if(count($stores) === 0)
-                            <div class="mt-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
-                                <p class="text-sm text-amber-800">
-                                    <strong>No hay tiendas disponibles.</strong> Por favor, crea al menos una tienda en la sección "Empresa" antes de crear un empleado.
-                                </p>
-                                <a href="{{ route('company.show') }}" class="mt-2 inline-block text-sm font-semibold text-amber-900 underline">
-                                    Ir a Empresa →
-                                </a>
-                            </div>
-                        @else
-                            <div class="mt-2 space-y-2 rounded-xl border border-slate-200 bg-white p-3">
-                                @foreach($stores as $store)
-                                    <label class="flex items-center gap-2 cursor-pointer">
-                                        @php $checked = in_array($store->id, (array)($oldInput['store_ids'] ?? old('store_ids', []))); @endphp
-                                        <input type="checkbox" name="store_ids[]" value="{{ $store->id }}" class="employeeStoreCheckbox h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-2 focus:ring-brand-500" {{ $checked ? 'checked' : '' }}/>
-                                        <span class="text-sm text-slate-700">{{ $store->name }}</span>
-                                    </label>
-                                @endforeach
-                            </div>
-                            @if($errors->has('store_ids') || $errors->has('store_ids.*'))
-                                <p class="mt-1 text-sm text-rose-600">{{ $errors->first('store_ids') ?: $errors->first('store_ids.*') }}</p>
-                            @endif
-                            <div id="employeeStoresError" class="mt-1 hidden text-xs text-rose-600">Debe seleccionar al menos una tienda</div>
-                        @endif
-                    </label>
-                </div>
-            </div>
-
-            <!-- Información Financiera -->
-            <div class="rounded-xl border-2 border-amber-100 bg-amber-50/30 p-4 ring-1 ring-amber-100">
-                <div class="mb-4 flex items-center gap-2">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="text-amber-700">
-                        <path d="M4 10h12M4 14h9M19 6a7.7 7.7 0 0 0-5.2-2A7.9 7.9 0 0 0 6 12c0 4.4 3.5 8 7.8 8 2 0 3.8-.8 5.2-2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                    <span class="text-sm font-semibold text-amber-900">Información Financiera</span>
-                </div>
-                <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Nº Seguridad Social</span>
-                        <input type="text" name="social_security" value="{{ $oldInput['social_security'] ?? old('social_security') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Número IBAN</span>
-                        <input type="text" name="iban" value="{{ $oldInput['iban'] ?? old('iban') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    @if(auth()->user()->hasPermission('hr.employees.view_salary_store'))
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Salario bruto mensual (€)</span>
-                        <input type="number" name="gross_salary" step="0.01" min="0" value="{{ $oldInput['gross_salary'] ?? old('gross_salary') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Salario neto aproximado mensual (€)</span>
-                        <input type="number" name="net_salary" step="0.01" min="0" value="{{ $oldInput['net_salary'] ?? old('net_salary') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block md:col-span-2">
-                        <span class="text-xs font-semibold text-slate-700">Precio por hora adicional (€)</span>
-                        <input type="number" name="additional_hour_rate" step="0.01" min="0.01" value="{{ $oldInput['additional_hour_rate'] ?? old('additional_hour_rate') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                        <span class="mt-1 block text-xs text-slate-500">Opcional. No modifica el salario.</span>
-                    </label>
-                    @endif
-                </div>
-            </div>
-
-            <!-- Información de Uniforme -->
-            <div class="rounded-xl border-2 border-purple-100 bg-purple-50/30 p-4 ring-1 ring-purple-100">
-                <div class="mb-4 flex items-center gap-2">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" class="text-purple-700">
-                        <path d="M20 7h-3M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                    <span class="text-sm font-semibold text-purple-900">Información de Uniforme</span>
-                </div>
-                <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Talla de camiseta</span>
-                        <input type="text" name="shirt_size" value="{{ $oldInput['shirt_size'] ?? old('shirt_size') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Talla de blazer</span>
-                        <input type="text" name="blazer_size" value="{{ $oldInput['blazer_size'] ?? old('blazer_size') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Talla de pantalones</span>
-                        <input type="text" name="pants_size" value="{{ $oldInput['pants_size'] ?? old('pants_size') }}" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                </div>
-            </div>
-
-            <div class="flex items-center justify-end gap-2 pt-4 border-t border-slate-200">
-                <a href="{{ route('employees.index') }}" class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-                    Cancelar
-                </a>
-                <button type="submit" class="rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50" {{ count($stores) === 0 || $jobPositions->isEmpty() ? 'disabled' : '' }}>
-                    Crear empleado
-                </button>
-            </div>
-        </form>
-
-        <!-- Modal Crear usuario nuevo (fuera del form para evitar formularios anidados) -->
-        <div id="newUserModal" class="fixed inset-0 z-50 hidden" aria-hidden="true">
-            <div class="fixed inset-0 bg-slate-900/50" id="newUserModalBackdrop"></div>
-            <div class="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-6 shadow-xl">
-                <h3 class="text-lg font-semibold text-slate-900 mb-4">Crear usuario nuevo</h3>
-                <form id="newUserForm" class="space-y-4">
-                    @csrf
-                    <p class="text-xs text-slate-600">El nombre del usuario será el nombre completo del empleado que has indicado arriba.</p>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Usuario (login) *</span>
-                        <input type="text" name="username" required class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Correo electrónico</span>
-                        <input type="email" name="email" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Contraseña *</span>
-                        <input type="password" name="password" required minlength="6" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Rol *</span>
-                        <select name="role_id" required class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4">
-                            @foreach($roles as $role)
-                                <option value="{{ $role->id }}">{{ $role->name }}</option>
-                            @endforeach
-                        </select>
-                    </label>
-                    <label class="block">
-                        <span class="text-xs font-semibold text-slate-700">Tienda (opcional)</span>
-                        <select name="store_id" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4">
-                            <option value="">Sin tienda</option>
-                            @foreach($stores as $store)
-                                <option value="{{ $store->id }}">{{ $store->name }}</option>
-                            @endforeach
-                        </select>
-                    </label>
-                    <div id="newUserFormError" class="hidden rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"></div>
-                    <div class="flex justify-end gap-2 pt-2">
-                        <button type="button" id="closeNewUserModal" class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancelar</button>
-                        <button type="submit" id="submitNewUser" class="rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Crear usuario</button>
+                    @if($canViewSalary)
+                    <div class="ef-group sm:col-span-2">
+                        <h3 class="ef-subtitle">Retribución</h3>
+                        <div class="ef-fields">
+                            <label class="block">
+                                <span class="{{ $labelClass }}">Salario bruto mensual</span>
+                                <input type="number" name="gross_salary" step="0.01" min="0" value="{{ $val('gross_salary') }}" class="{{ $inputClass }}"/>
+                                @error('gross_salary')<span class="ef-error">{{ $message }}</span>@enderror
+                            </label>
+                            <label class="block">
+                                <span class="{{ $labelClass }}">Salario neto mensual</span>
+                                <input type="number" name="net_salary" step="0.01" min="0" value="{{ $val('net_salary') }}" class="{{ $inputClass }}"/>
+                                @error('net_salary')<span class="ef-error">{{ $message }}</span>@enderror
+                            </label>
+                            <label class="block sm:col-span-2">
+                                <span class="{{ $labelClass }}">Precio por hora adicional</span>
+                                <input type="number" name="additional_hour_rate" step="0.01" min="0.01" value="{{ $val('additional_hour_rate') }}" class="{{ $inputClass }}"/>
+                                <span class="ef-help">Opcional. No modifica el salario.</span>
+                                @error('additional_hour_rate')<span class="ef-error">{{ $message }}</span>@enderror
+                            </label>
+                        </div>
                     </div>
-                </form>
+                    @endif
+                    <div class="ef-group sm:col-span-2">
+                        <h3 class="ef-subtitle">Uniforme</h3>
+                        <div class="ef-fields ef-fields-3">
+                            <label class="block">
+                                <span class="{{ $labelClass }}">Talla de camiseta</span>
+                                <input type="text" name="shirt_size" value="{{ $val('shirt_size') }}" class="{{ $inputClass }}"/>
+                                @error('shirt_size')<span class="ef-error">{{ $message }}</span>@enderror
+                            </label>
+                            <label class="block">
+                                <span class="{{ $labelClass }}">Talla de blazer</span>
+                                <input type="text" name="blazer_size" value="{{ $val('blazer_size') }}" class="{{ $inputClass }}"/>
+                                @error('blazer_size')<span class="ef-error">{{ $message }}</span>@enderror
+                            </label>
+                            <label class="block">
+                                <span class="{{ $labelClass }}">Talla de pantalones</span>
+                                <input type="text" name="pants_size" value="{{ $val('pants_size') }}" class="{{ $inputClass }}"/>
+                                @error('pants_size')<span class="ef-error">{{ $message }}</span>@enderror
+                            </label>
+                        </div>
+                    </div>
+                </div>
             </div>
+
+            @if($canOfferIban)
+            <div data-create-panel="banco" id="create-banco" class="{{ $initialTab === 'banco' ? '' : 'hidden' }}" @if($initialTab !== 'banco') hidden @endif>
+                <h2 class="ef-title">Datos bancarios</h2>
+                <div class="ef-fields">
+                    <label class="block sm:col-span-2 sm:max-w-[calc(50%-0.875rem)]">
+                        <span class="{{ $labelClass }}">IBAN</span>
+                        <input type="text" name="iban" value="" autocomplete="off" spellcheck="false" class="{{ $inputClass }}"/>
+                        <span class="ef-help">Opcional. El campo empieza vacío y solo se guarda si los establecimientos de esta ficha están dentro de tu alcance.</span>
+                        @error('iban')<span class="ef-error">{{ $message }}</span>@enderror
+                    </label>
+                </div>
+            </div>
+            @endif
+
+            <div data-create-panel="acceso" id="create-acceso" class="{{ $initialTab === 'acceso' ? '' : 'hidden' }}" @if($initialTab !== 'acceso') hidden @endif>
+                <h2 class="ef-title">Acceso de usuario</h2>
+                <label class="block sm:max-w-[calc(50%-0.875rem)]">
+                    <span class="{{ $labelClass }}">Usuario asociado</span>
+                    <select name="user_id" id="employeeUserId" class="{{ $inputClass }}">
+                        <option value="">Sin usuario asignado</option>
+                        @foreach($users as $user)
+                        <option value="{{ $user->id }}" @selected((string) $val('user_id') === (string) $user->id)>{{ $user->name }} ({{ $user->role->name }})</option>
+                        @endforeach
+                    </select>
+                    @error('user_id')<span class="ef-error">{{ $message }}</span>@enderror
+                </label>
+                <p class="ef-help">Puedes vincular una cuenta ya existente. La invitación del portal se envía desde la ficha, cuando el empleado ya está creado.</p>
+            </div>
+        </div>
+    </form>
+
+    <div id="employee-create-savebar" class="ef-savebar" hidden aria-label="Acciones del formulario">
+        <span class="ef-savebar-name">Nuevo empleado</span>
+        <div class="flex items-center gap-2">
+            <a href="{{ route('employees.index') }}" class="ef-btn-secondary">Cancelar</a>
+            <button type="submit" form="employeeForm" class="ef-btn-primary" data-employee-create @disabled($createBlocked)>Crear empleado</button>
         </div>
     </div>
 </div>
-
 @push('scripts')
 <script>
-document.addEventListener('DOMContentLoaded', function() {
-    const form = document.getElementById('employeeForm');
-    if (!form) return;
+document.addEventListener('DOMContentLoaded', function () {
+    var root = document.getElementById('employee-create');
+    var form = document.getElementById('employeeForm');
+    var panels = Array.prototype.slice.call(root.querySelectorAll('[data-create-panel]'));
+    var tabs = Array.prototype.slice.call(root.querySelectorAll('[data-create-tab]'));
+    var createBlocked = {{ $createBlocked ? 'true' : 'false' }};
 
-    form.addEventListener('submit', function(e) {
-        const checkedStores = document.querySelectorAll('.employeeStoreCheckbox:checked');
-        const errorDiv = document.getElementById('employeeStoresError');
-        if (checkedStores.length === 0) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (errorDiv) errorDiv.classList.remove('hidden');
-            alert('Debe seleccionar al menos una tienda.');
-            return false;
-        }
-        if (errorDiv) errorDiv.classList.add('hidden');
-        return true;
+    function activate(id) {
+        panels.forEach(function (panel) {
+            var on = panel.getAttribute('data-create-panel') === id;
+            panel.classList.toggle('hidden', !on);
+            if (on) panel.removeAttribute('hidden');
+            else panel.setAttribute('hidden', '');
+        });
+        tabs.forEach(function (tab) {
+            var on = tab.getAttribute('data-create-tab') === id;
+            tab.setAttribute('aria-selected', on ? 'true' : 'false');
+            tab.tabIndex = on ? 0 : -1;
+        });
+    }
+
+    tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+            activate(tab.getAttribute('data-create-tab'));
+        });
     });
 
-    document.querySelectorAll('.employeeStoreCheckbox').forEach(checkbox => {
-        checkbox.addEventListener('change', function() {
-            const errorDiv = document.getElementById('employeeStoresError');
+    var tablist = root.querySelector('[role="tablist"]');
+    if (tablist) {
+        tablist.addEventListener('keydown', function (event) {
+            var current = tabs.findIndex(function (tab) { return tab.getAttribute('aria-selected') === 'true'; });
+            if (current < 0) return;
+            var next = current;
+            if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
+            else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+            else if (event.key === 'Home') next = 0;
+            else if (event.key === 'End') next = tabs.length - 1;
+            else return;
+            event.preventDefault();
+            activate(tabs[next].getAttribute('data-create-tab'));
+            tabs[next].focus();
+        });
+    }
+
+    var firstNameInput = form.querySelector('input[name="first_name"]');
+    var lastNameInput = form.querySelector('input[name="last_name"]');
+    var officialNamePreview = document.getElementById('officialNamePreview');
+
+    function titleName(value) {
+        return value.replace(/\s+/g, ' ').trim().toLocaleLowerCase('es-ES').replace(/(^|[\s'-])(\p{L})/gu, function (match, separator, letter) {
+            return separator + letter.toLocaleUpperCase('es-ES');
+        });
+    }
+
+    function refreshOfficialNamePreview() {
+        if (!officialNamePreview) return;
+        var first = firstNameInput ? firstNameInput.value.trim() : '';
+        var last = lastNameInput ? lastNameInput.value.trim() : '';
+        officialNamePreview.textContent = first && last
+            ? 'Nombre completo: ' + titleName(first + ' ' + last)
+            : 'El nombre completo se genera al completar nombre y apellidos.';
+    }
+
+    if (firstNameInput) firstNameInput.addEventListener('input', refreshOfficialNamePreview);
+    if (lastNameInput) lastNameInput.addEventListener('input', refreshOfficialNamePreview);
+
+    var saveButtons = Array.prototype.slice.call(root.querySelectorAll('[data-employee-create]'));
+
+    form.addEventListener('submit', function (event) {
+        var checkedStores = document.querySelectorAll('.employeeStoreCheckbox:checked');
+        var errorDiv = document.getElementById('employeeStoresError');
+        if (checkedStores.length === 0) {
+            event.preventDefault();
+            if (errorDiv) errorDiv.classList.remove('hidden');
+            activate('laborales');
+            if (!createBlocked) saveButtons.forEach(function (button) { button.disabled = false; });
+            return;
+        }
+        if (errorDiv) errorDiv.classList.add('hidden');
+        if (!form.checkValidity()) {
+            event.preventDefault();
+            var invalid = form.querySelector(':invalid');
+            var panel = invalid ? invalid.closest('[data-create-panel]') : null;
+            if (panel) activate(panel.getAttribute('data-create-panel'));
+            if (invalid && invalid.reportValidity) invalid.reportValidity();
+            return;
+        }
+        if (form.dataset.submitted === '1') {
+            event.preventDefault();
+            return;
+        }
+        form.dataset.submitted = '1';
+        saveButtons.forEach(function (button) { button.disabled = true; });
+    });
+
+    document.querySelectorAll('.employeeStoreCheckbox').forEach(function (checkbox) {
+        checkbox.addEventListener('change', function () {
+            var errorDiv = document.getElementById('employeeStoresError');
             if (document.querySelectorAll('.employeeStoreCheckbox:checked').length > 0 && errorDiv) {
                 errorDiv.classList.add('hidden');
             }
         });
     });
 
-    // Modal crear usuario nuevo
-    const modal = document.getElementById('newUserModal');
-    const openBtn = document.getElementById('openNewUserModal');
-    const closeBtn = document.getElementById('closeNewUserModal');
-    const backdrop = document.getElementById('newUserModalBackdrop');
-    const newUserForm = document.getElementById('newUserForm');
-    const newUserFormError = document.getElementById('newUserFormError');
-    const employeeUserId = document.getElementById('employeeUserId');
-    const submitBtn = document.getElementById('submitNewUser');
-
-    function openModal() {
-        if (modal) modal.classList.remove('hidden');
-        newUserFormError.classList.add('hidden');
-        newUserFormError.textContent = '';
-    }
-    function closeModal() {
-        if (modal) modal.classList.add('hidden');
-    }
-
-    if (openBtn) openBtn.addEventListener('click', openModal);
-    if (closeBtn) closeBtn.addEventListener('click', closeModal);
-    if (backdrop) backdrop.addEventListener('click', closeModal);
-
-    if (newUserForm) {
-        newUserForm.addEventListener('submit', function(e) {
-            e.preventDefault();
-            newUserFormError.classList.add('hidden');
-            newUserFormError.textContent = '';
-            submitBtn.disabled = true;
-
-            const formData = new FormData(newUserForm);
-            const employeeName = document.querySelector('#employeeForm input[name="full_name"]') ? document.querySelector('#employeeForm input[name="full_name"]').value.trim() : '';
-            if (!employeeName) {
-                newUserFormError.textContent = 'Indica primero el nombre completo del empleado arriba.';
-                newUserFormError.classList.remove('hidden');
-                submitBtn.disabled = false;
-                return;
+    var actions = document.getElementById('employee-create-actions');
+    var savebar = document.getElementById('employee-create-savebar');
+    if (actions && savebar && 'IntersectionObserver' in window) {
+        function placeSavebar() {
+            var box = root.getBoundingClientRect();
+            savebar.style.left = box.left + 'px';
+            savebar.style.width = box.width + 'px';
+        }
+        function toggleSavebar(show) {
+            if (show) {
+                placeSavebar();
+                savebar.removeAttribute('hidden');
+                root.style.paddingBottom = (savebar.offsetHeight + 16) + 'px';
+            } else {
+                savebar.setAttribute('hidden', '');
+                root.style.paddingBottom = '';
             }
-            const data = {
-                username: formData.get('username'),
-                name: employeeName,
-                email: formData.get('email') || '',
-                password: formData.get('password'),
-                role_id: formData.get('role_id'),
-                store_id: formData.get('store_id') || '',
-                _token: formData.get('_token'),
-            };
-
-            fetch('{{ route("employees.quick-user", [], false) }}', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': data._token,
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-                body: JSON.stringify(data),
-            })
-            .then(function(res) {
-                return res.text().then(function(text) {
-                    try {
-                        const body = text ? JSON.parse(text) : {};
-                        return { ok: res.ok, status: res.status, body: body };
-                    } catch (e) {
-                        return { ok: false, status: res.status, body: { message: 'El servidor devolvió una respuesta inesperada (código ' + res.status + '). Revisa que la URL sea correcta.' } };
-                    }
-                });
-            })
-            .then(function(result) {
-                if (result.ok) {
-                    const opt = document.createElement('option');
-                    opt.value = result.body.id;
-                    opt.textContent = result.body.name + ' (' + result.body.role_name + ')';
-                    opt.selected = true;
-                    employeeUserId.appendChild(opt);
-                    closeModal();
-                    newUserForm.reset();
-                } else {
-                    const msg = result.body.message || (result.body.errors ? Object.values(result.body.errors).flat().join(' ') : 'Error al crear el usuario.');
-                    newUserFormError.textContent = msg;
-                    newUserFormError.classList.remove('hidden');
-                }
-            })
-            .catch(function(err) {
-                newUserFormError.textContent = 'Error de conexión. Comprueba tu conexión a internet o si la aplicación está accesible.';
-                newUserFormError.classList.remove('hidden');
-            })
-            .finally(function() {
-                submitBtn.disabled = false;
-            });
+        }
+        new IntersectionObserver(function (entries) {
+            var entry = entries[0];
+            toggleSavebar(!entry.isIntersecting && entry.boundingClientRect.bottom < 0);
+        }).observe(actions);
+        window.addEventListener('resize', function () {
+            if (!savebar.hasAttribute('hidden')) placeSavebar();
         });
     }
 });

@@ -5,56 +5,59 @@ namespace App\Console\Commands;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Hash;
 
 class CreateAdminUser extends Command
 {
-    protected $signature = 'user:create-admin';
-    protected $description = 'Crea el usuario administrador si no existe';
+    protected $signature = 'user:create-admin
+        {username : Nombre de usuario nuevo}
+        {--password= : Contraseña elegida, de al menos 8 caracteres}
+        {--name= : Nombre visible}
+        {--super : Crea el primer superadministrador. Solo si la base no tiene usuarios}';
 
-    public function handle()
+    protected $description = 'Crea una cuenta nueva con una contraseña indicada. No modifica cuentas existentes.';
+
+    public function handle(): int
     {
-        $username = 'admin';
-        $password = 'admin123';
+        $username = trim((string) $this->argument('username'));
+        $password = (string) $this->option('password');
 
-        $user = User::where('username', $username)->first();
+        if ($username === '' || strlen($password) < 8) {
+            $this->error('Indica un usuario y una contraseña de al menos 8 caracteres. No se ha creado ninguna cuenta.');
 
-        if ($user) {
-            $this->info("El usuario '{$username}' ya existe.");
-            
-            // Verificar si la contraseña es correcta
-            if (Hash::check($password, $user->password)) {
-                $this->info("La contraseña es correcta.");
-            } else {
-                $this->warn("La contraseña no coincide. Actualizando contraseña...");
-                $user->password = Hash::make($password);
-                $user->save();
-                $this->info("Contraseña actualizada correctamente.");
-            }
-            return 0;
-        }
-
-        // Buscar el rol admin
-        $adminRole = Role::where('key', 'admin')->first();
-
-        if (!$adminRole) {
-            $this->error("El rol 'admin' no existe. Ejecuta primero: php artisan db:seed");
             return 1;
         }
 
-        // Crear el usuario admin
+        if (User::query()->where('username', $username)->exists()) {
+            $this->error('Ese usuario ya existe. No se ha modificado ninguna cuenta.');
+
+            return 1;
+        }
+
+        $super = (bool) $this->option('super');
+        $hasUsers = User::query()->exists();
+        if ($super && $hasUsers) {
+            $this->error('La base ya tiene usuarios. No se crea un superadministrador y no se ha modificado ninguna cuenta.');
+
+            return 1;
+        }
+
+        $role = Role::query()->where('key', $super ? 'super_admin' : 'admin')->first();
+        if (! $role) {
+            $this->error('No existe el rol necesario. No se ha creado ninguna cuenta.');
+
+            return 1;
+        }
+
         User::create([
             'username' => $username,
-            'name' => 'Administrador',
-            'email' => 'admin@miramira.com',
-            'password' => Hash::make($password),
-            'role_id' => $adminRole->id,
+            'name' => trim((string) $this->option('name')) ?: $username,
+            'password' => $password,
+            'role_id' => $role->id,
+            'company_id' => null,
             'store_id' => null,
         ]);
 
-        $this->info("Usuario '{$username}' creado exitosamente.");
-        $this->info("Usuario: {$username}");
-        $this->info("Contraseña: {$password}");
+        $this->info('Cuenta creada. La contraseña no se vuelve a mostrar.');
 
         return 0;
     }

@@ -516,7 +516,10 @@ class PayrollController extends Controller
             return response('No se encontró esta nómina.', 404);
         }
 
-        $this->authorizePayrollView($payroll);
+        $denied = $this->authorizePayrollView($payroll);
+        if ($denied !== null) {
+            return $denied;
+        }
 
         $pdfContent = $this->resolvePayrollPdfContent($payroll);
         if (! str_starts_with($pdfContent, '%PDF')) {
@@ -559,7 +562,7 @@ class PayrollController extends Controller
         return $ascii;
     }
 
-    private function authorizePayrollView(Payroll $payroll): void
+    private function authorizePayrollView(Payroll $payroll): ?\Symfony\Component\HttpFoundation\Response
     {
         $user = Auth::user();
         $employee = Employee::withoutGlobalScopes()
@@ -567,18 +570,21 @@ class PayrollController extends Controller
             ->with('stores')
             ->find($payroll->employee_id);
 
-        if (! $employee) {
-            abort(404, 'Empleado no encontrado para esta nómina.');
+        if (! $employee || ! $user) {
+            return response('No se encontró esta nómina.', 404);
+        }
+
+        if (! $user->isSuperAdmin()) {
+            $companyId = session('company_id') ?? $user->company_id;
+            $sameCompany = $employee->company_id !== null && $companyId !== null
+                && (int) $employee->company_id === (int) $companyId;
+            if (! $sameCompany) {
+                return response('No se encontró esta nómina.', 404);
+            }
         }
 
         if ($user->isSuperAdmin() || $user->isAdmin()) {
-            return;
-        }
-
-        $companyId = session('company_id') ?? $user->company_id;
-        if ($employee->company_id !== null && $companyId !== null
-            && (int) $employee->company_id !== (int) $companyId) {
-            abort(404);
+            return null;
         }
 
         if ($user->canViewPayrollPdf($employee)) {
@@ -590,7 +596,7 @@ class PayrollController extends Controller
                 }
             }
 
-            return;
+            return null;
         }
 
         abort(403, 'No tienes permiso para ver esta nómina.');

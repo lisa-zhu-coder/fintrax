@@ -54,6 +54,14 @@
                 </label>
 
                 <label class="block">
+                    <span class="text-xs font-semibold text-slate-700">CIF del proveedor</span>
+                    <input type="text" name="supplier_cif" value="{{ old('supplier_cif', $invoice->supplier_cif) }}" maxlength="32" class="mt-1 w-full rounded-xl border {{ $errors->has('supplier_cif') ? 'border-rose-400' : 'border-slate-200' }} bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
+                    @error('supplier_cif')
+                        <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
+                    @enderror
+                </label>
+
+                <label class="block">
                     <span class="text-xs font-semibold text-slate-700">Importe total (€) *</span>
                     <input type="number" name="total_amount" step="0.01" min="0" value="{{ old('total_amount', $invoice->total_amount) }}" required class="mt-1 w-full rounded-xl border {{ $errors->has('total_amount') ? 'border-rose-400' : 'border-slate-200' }} bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
                     @error('total_amount')

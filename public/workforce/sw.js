@@ -1,6 +1,6 @@
 /* Service Worker Fintrax Workforce — solo assets estáticos del terminal. No cachea API. */
 const CACHE_PREFIX = 'fintrax-workforce-shell-';
-const CACHE = CACHE_PREFIX + 'v8';
+const CACHE = CACHE_PREFIX + 'v10';
 const ASSETS = [
   '/workforce/terminal',
   '/workforce/css/terminal.css',
@@ -8,6 +8,9 @@ const ASSETS = [
   '/workforce/js/sync.js',
   '/workforce/js/terminal-app.js',
   '/workforce/manifest.webmanifest',
+  '/workforce/apple-touch-icon.png',
+  '/workforce/icons/icon-192.png',
+  '/workforce/icons/icon-512.png',
   '/workforce/icons/icon-192.svg',
   '/workforce/icons/icon-512.svg',
   '/workforce/icons/fintrax-logo.svg',

@@ -410,7 +410,52 @@ class PrivateDocumentFlowTest extends TestCase
 
         $this->actingAs($otherReader)->withSession(['company_id' => $other->id])
             ->get(route('payrolls.view', $payroll))
-            ->assertNotFound();
+            ->assertNotFound()
+            ->assertDontSee('%PDF-1.4', false);
+
+        $this->actingAs($otherAdmin)->withSession(['company_id' => $other->id])
+            ->get(route('payrolls.view', $payroll))
+            ->assertNotFound()
+            ->assertDontSee('%PDF-1.4', false);
+
+        $this->actingAs($otherAdmin)->withSession(['company_id' => $other->id])
+            ->get(route('payrolls.view', 999999))
+            ->assertNotFound()
+            ->assertDontSee('%PDF-1.4', false);
+
+        $document = EmployeeDocument::create([
+            'employee_id' => $employee->id,
+            'type' => 'contrato',
+            'title' => 'Contrato',
+            'document_date' => '2026-11-01',
+            'file_path' => PrivateDocumentStorage::storeContents('employee_documents/'.$employee->id, '%PDF-1.4 contrato', 'pdf'),
+            'uploaded_by' => $admin->id,
+        ]);
+        $this->actingAs($otherAdmin)->withSession(['company_id' => $other->id])
+            ->get(route('employees.documents.download', [$employee, $document]))
+            ->assertNotFound()
+            ->assertDontSee('%PDF-1.4', false);
+
+        $this->actingAs($admin)->withSession(['company_id' => $company->id])
+            ->get(route('payrolls.view', $payroll))
+            ->assertOk()
+            ->assertSee('%PDF-1.4 propia', false);
+
+        $super = User::create([
+            'username' => 'super_'.Str::random(6),
+            'name' => 'Super',
+            'email' => Str::random(8).'@test.local',
+            'password' => Hash::make('password'),
+            'role_id' => Role::query()->firstOrCreate(
+                ['key' => 'super_admin'],
+                ['name' => 'Super', 'level' => 0, 'permissions' => []]
+            )->id,
+            'is_active' => true,
+        ]);
+        $this->actingAs($super)->withSession(['company_id' => $other->id])
+            ->get(route('payrolls.view', $payroll))
+            ->assertOk()
+            ->assertSee('%PDF-1.4 propia', false);
 
         $this->assertSame($path, $invoice->fresh()->file_path);
     }

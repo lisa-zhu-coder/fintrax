@@ -25,6 +25,7 @@ class SettingsNavigation
             'dashboard' => ['label' => 'Ajuste dashboard', 'module' => null, 'hub_only' => true],
             'finance' => ['label' => 'Ajuste finanzas', 'module' => null],
             'invoices' => ['label' => 'Ajuste facturas', 'module' => null, 'hub_only' => true],
+            'ai' => ['label' => 'Conexión IA', 'module' => null],
             'orders' => ['label' => 'Ajuste pedidos', 'module' => null],
             'inventory' => ['label' => 'Ajuste inventarios', 'module' => null],
             'hr' => ['label' => 'Ajuste RR.HH.', 'module' => null],
@@ -158,6 +159,14 @@ class SettingsNavigation
                     'routes' => ['email-templates-settings.*'],
                     'label' => 'Plantillas de email RR. HH.',
                     'permission' => 'settings.payroll_templates.manage',
+                ],
+            ],
+            'ai' => [
+                [
+                    'route' => 'settings.ai-connection.edit',
+                    'routes' => ['settings.ai-connection.*'],
+                    'label' => 'Proveedor y modelo',
+                    'permission' => null,
                 ],
             ],
             'orders' => [

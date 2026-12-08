@@ -3,6 +3,7 @@
 namespace App\Services\Workforce;
 
 use App\Models\Employee;
+use App\Models\Scopes\BelongsToCompanyScope;
 use App\Models\User;
 use App\Models\WorkforceAdditionalHourDecision;
 use App\Models\WorkforceAuditLog;
@@ -92,8 +93,10 @@ final class HourBankService
      */
     public function balanceForAccount(WorkforceHourBankAccount $account): array
     {
-        $rows = WorkforceHourBankMovement::query()
+        // La cuenta ya está autorizada. El saldo no depende de la empresa abierta en la sesión.
+        $rows = WorkforceHourBankMovement::withoutGlobalScope(BelongsToCompanyScope::class)
             ->where('account_id', $account->id)
+            ->where('company_id', $account->company_id)
             ->selectRaw(
                 'COALESCE(SUM(available_delta_seconds),0) as available_sum,
                  COALESCE(SUM(reserved_delta_seconds),0) as reserved_sum,
@@ -120,6 +123,19 @@ final class HourBankService
             'consumed_seconds' => $consumed,
             'total_seconds' => $available + $reserved,
         ];
+    }
+
+    /**
+     * Horas ya liquidadas por pago de una cuenta ya autorizada.
+     * El filtro es la cuenta, no la empresa abierta en la sesión.
+     */
+    public function settledPaymentSecondsForAccount(WorkforceHourBankAccount $account): int
+    {
+        return (int) WorkforceHourBankMovement::withoutGlobalScope(BelongsToCompanyScope::class)
+            ->where('account_id', $account->id)
+            ->where('company_id', $account->company_id)
+            ->where('movement_type', HourBankMovementType::SETTLE_PAYMENT)
+            ->sum('seconds');
     }
 
     public function creditedSecondsForDecision(int $decisionId): int

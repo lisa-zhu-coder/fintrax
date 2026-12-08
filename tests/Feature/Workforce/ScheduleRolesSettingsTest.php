@@ -9,7 +9,6 @@ use App\Models\User;
 use App\Models\WorkforceScheduleRole;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 use Tests\TestCase;
 use Tests\Workforce\CreatesWorkforceSchema;
 
@@ -90,7 +89,26 @@ class ScheduleRolesSettingsTest extends TestCase
             ->assertSee('Cocina')
             ->assertSee('Añadir puesto')
             ->assertSee('Descanso')
-            ->assertSee('#25AD9F', false);
+            ->assertSee('#25AD9F', false)
+            ->assertSee('data-color="#0EA5E9"', false)
+            ->assertSee('data-color="#8B5CF6"', false)
+            ->assertSee('data-color="#F97316"', false)
+            ->assertSee('aria-pressed="true"', false);
+    }
+
+    public function test_invalid_color_is_rejected_and_does_not_create_the_role(): void
+    {
+        $this->withSession(['company_id' => $this->company->id])
+            ->actingAs($this->admin)
+            ->from(route('workforce.schedule-roles.index'))
+            ->post(route('workforce.schedule-roles.store'), [
+                'name' => 'Color Invalido',
+                'color' => 'verde',
+            ])
+            ->assertRedirect(route('workforce.schedule-roles.index'))
+            ->assertSessionHasErrors('color');
+
+        $this->assertNull(WorkforceScheduleRole::query()->where('name', 'Color Invalido')->first());
     }
 
     public function test_create_edit_break_color_and_stores(): void

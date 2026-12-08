@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\EmployeeChanges\EmployeeIbanGuard;
 use App\Http\Controllers\Concerns\EnforcesStoreScope;
 use App\Http\Controllers\Concerns\SyncsStoresFromBusinesses;
 use App\Models\Employee;
-use App\Portal\LinkedAccountGuard;
 use App\Models\EmployeeDocument;
 use App\Models\JobPosition;
 use App\Models\Role;
@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Models\WorkforceContractProfile;
 use App\Models\WorkforceEmployeeContractAssignment;
 use App\Models\WorkforceHourSettlement;
+use App\Portal\LinkedAccountGuard;
 use App\Services\Workforce\ContractProfileService;
 use App\Support\PrivateDocumentStorage;
 use App\Support\PrivateDocumentStorageException;
@@ -80,7 +81,7 @@ class EmployeeController extends Controller
         $storesForFilter = Store::orderBy('name')->get();
         $totalStores = Store::count();
 
-        $hasFilters = $request->filled('position') || $request->filled('store_id');
+        $hasFilters = $request->filled('position') || $request->filled('store_id') || $request->filled('q');
         $showArchived = $request->boolean('archived');
         $canReorder = $user->hasPermission('hr.employees.edit')
             && ! $showArchived
@@ -127,6 +128,16 @@ class EmployeeController extends Controller
         }
 
         if ($applyListFilters) {
+            if ($request->filled('q')) {
+                $term = '%'.addcslashes(trim((string) $request->input('q')), '%_\\').'%';
+                $query->where(function ($inner) use ($term) {
+                    $inner->where('full_name', 'like', $term);
+                    if (Schema::hasColumn('employees', 'first_name')) {
+                        $inner->orWhere('first_name', 'like', $term)
+                            ->orWhere('last_name', 'like', $term);
+                    }
+                });
+            }
             if ($request->filled('position')) {
                 $query->where('position', $request->input('position'));
             }
@@ -201,7 +212,7 @@ class EmployeeController extends Controller
         return Role::where('level', '>=', $effectiveRole->level)->orderBy('level')->get();
     }
 
-    public function create()
+    public function create(EmployeeIbanGuard $iban)
     {
         $this->syncStoresFromBusinesses();
 
@@ -210,21 +221,24 @@ class EmployeeController extends Controller
         $roles = $this->rolesAllowedForNewUser();
         $jobPositions = JobPosition::orderBy('sort_order')->orderBy('name')->get();
         $contractCtx = $this->contractFormContext();
+        $canOfferIban = $iban->canOfferOnCreate(Auth::user(), (int) session('company_id'));
 
-        return view('employees.create', array_merge(
-            compact('stores', 'users', 'roles', 'jobPositions'),
+        return response()->view('employees.create', array_merge(
+            compact('stores', 'users', 'roles', 'jobPositions', 'canOfferIban'),
             $contractCtx
-        ));
+        ))->header('Cache-Control', 'no-store, private');
     }
 
-    public function store(Request $request)
+    public function store(Request $request, EmployeeIbanGuard $iban)
     {
         // Sincronizar stores antes de validar
         $this->syncStoresFromBusinesses();
 
         try {
+            $this->prepareNameFields($request);
             $validated = $request->validate([
-                'full_name' => 'required|string|max:255',
+                'first_name' => 'required|string|max:120',
+                'last_name' => 'required|string|max:120',
                 'dni' => 'required|string|max:255',
                 'phone' => 'nullable|string|max:255',
                 'email' => 'nullable|email|max:255',
@@ -239,6 +253,7 @@ class EmployeeController extends Controller
                 'hours' => 'required|numeric|min:0',
                 'start_date' => 'required|date',
                 'end_date' => 'nullable|date|after:start_date',
+                'birth_date' => 'nullable|date|before_or_equal:today|after:1900-01-01',
                 'social_security' => 'nullable|string|max:255',
                 'iban' => 'nullable|string|max:255',
                 'gross_salary' => 'nullable|numeric|min:0',
@@ -251,7 +266,11 @@ class EmployeeController extends Controller
                 'store_ids' => 'required|array|min:1',
                 'store_ids.*' => 'exists:stores,id',
             ] + $this->contractAssignmentRules(), [
-                'full_name.required' => 'El nombre completo es obligatorio.',
+                'birth_date.date' => 'La fecha de nacimiento no es válida.',
+                'birth_date.before_or_equal' => 'La fecha de nacimiento no puede ser posterior a hoy.',
+                'birth_date.after' => 'La fecha de nacimiento no es válida.',
+                'first_name.required' => 'El nombre es obligatorio.',
+                'last_name.required' => 'Los apellidos son obligatorios.',
                 'dni.required' => 'El DNI es obligatorio.',
                 'job_position_id.required' => 'Selecciona un puesto.',
                 'hours.required' => 'Las horas contratadas son obligatorias.',
@@ -261,6 +280,11 @@ class EmployeeController extends Controller
                 'store_ids.*.exists' => 'Una o más tiendas seleccionadas no existen. Por favor, recarga la página e intenta de nuevo.',
                 'contract_valid_from.required_with' => 'Indica desde cuándo aplica el perfil de jornada.',
             ]);
+
+            $validated = array_merge($validated, Employee::officialNameAttributes(
+                $validated['first_name'],
+                $validated['last_name']
+            ));
 
             // Convertir user_id vacío a null
             if (empty($validated['user_id'])) {
@@ -321,6 +345,12 @@ class EmployeeController extends Controller
                 unset($validated['gross_salary'], $validated['net_salary'], $validated['additional_hour_rate']);
             }
 
+            $ibanWrite = $iban->consume($request, $user, null, (int) $companyId, $storeIds);
+            unset($validated['iban']);
+            if ($ibanWrite['write']) {
+                $validated['iban'] = $ibanWrite['value'];
+            }
+
             $employee = DB::transaction(function () use ($validated, $storeIds, $contractPayload, $request) {
                 $formHours = isset($validated['hours']) ? (float) $validated['hours'] : null;
                 $validated['hours'] = $this->legacyHoursForSave(null, $contractPayload, $formHours);
@@ -353,34 +383,39 @@ class EmployeeController extends Controller
             $users = User::with('role')->get();
             $roles = $this->rolesAllowedForNewUser();
             $jobPositions = JobPosition::orderBy('sort_order')->orderBy('name')->get();
-            $oldInput = $request->except('password', '_token');
+            $oldInput = $request->except('password', '_token', 'iban');
             $contractCtx = $this->contractFormContext();
+            $canOfferIban = app(EmployeeIbanGuard::class)->canOfferOnCreate(Auth::user(), (int) session('company_id'));
 
-            return view('employees.create', array_merge(
-                compact('stores', 'users', 'roles', 'jobPositions', 'oldInput'),
+            $view = view('employees.create', array_merge(
+                compact('stores', 'users', 'roles', 'jobPositions', 'oldInput', 'canOfferIban'),
                 $contractCtx
             ))->withErrors($e->errors());
+
+            return response($view)->header('Cache-Control', 'no-store, private');
         } catch (\Exception $e) {
             Log::error('Employee create failed', [
-                'message' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
+                'message' => $this->redactIban($e->getMessage(), $request),
             ]);
             $this->syncStoresFromBusinesses();
             $stores = $this->storesForCurrentUser();
             $users = User::with('role')->get();
             $roles = $this->rolesAllowedForNewUser();
             $jobPositions = JobPosition::orderBy('sort_order')->orderBy('name')->get();
-            $oldInput = $request->except('password', '_token');
+            $oldInput = $request->except('password', '_token', 'iban');
             $contractCtx = $this->contractFormContext();
+            $canOfferIban = app(EmployeeIbanGuard::class)->canOfferOnCreate(Auth::user(), (int) session('company_id'));
 
-            return view('employees.create', array_merge(
-                compact('stores', 'users', 'roles', 'jobPositions', 'oldInput'),
+            $view = view('employees.create', array_merge(
+                compact('stores', 'users', 'roles', 'jobPositions', 'oldInput', 'canOfferIban'),
                 $contractCtx
-            ))->withErrors(['error' => 'Error al crear el empleado: '.$e->getMessage()]);
+            ))->withErrors(['error' => 'Error al crear el empleado: '.$this->redactIban($e->getMessage(), $request)]);
+
+            return response($view)->header('Cache-Control', 'no-store, private');
         }
     }
 
-    public function show(Employee $employee)
+    public function show(Employee $employee, EmployeeIbanGuard $iban)
     {
         $user = Auth::user();
         $canViewStore = $user->hasPermission('hr.employees.view_store');
@@ -423,11 +458,105 @@ class EmployeeController extends Controller
         $totalStores = Store::count();
 
         $contractCtx = $this->contractFormContext($employee);
+        $canViewIban = $iban->canView($user, $employee);
+        $canEditIban = $iban->canEdit($user, $employee);
+        $ibanMask = $canViewIban ? $iban->mask($employee) : null;
 
-        return view('employees.show', array_merge(
-            compact('employee', 'totalStores'),
+        return response()->view('employees.show', array_merge(
+            compact('employee', 'totalStores', 'canViewIban', 'canEditIban', 'ibanMask'),
             $contractCtx
-        ));
+        ))->header('Cache-Control', 'no-store, private');
+    }
+
+    public function revealIban(Employee $employee, EmployeeIbanGuard $iban)
+    {
+        $user = Auth::user();
+        if (! $this->canReachEmployeeFile($user, $employee) || ! $iban->canView($user, $employee)) {
+            return response()->json(['message' => 'No disponible.'], 404)
+                ->header('Cache-Control', 'no-store, private');
+        }
+
+        return response()->json(['iban' => $iban->readable($employee)])
+            ->header('Cache-Control', 'no-store, private');
+    }
+
+    public function updateIban(Request $request, Employee $employee, EmployeeIbanGuard $iban)
+    {
+        $user = Auth::user();
+        if (! $this->canReachEmployeeFile($user, $employee)) {
+            abort(404);
+        }
+
+        try {
+            $result = $iban->replace($user, $employee, $request->input('iban'));
+        } catch (ValidationException $exception) {
+            return response()->json([
+                'message' => $exception->errors()['iban'][0] ?? 'El IBAN no es válido.',
+                'errors' => $exception->errors(),
+            ], 422)->header('Cache-Control', 'no-store, private');
+        }
+
+        $payload = ['message' => 'IBAN actualizado correctamente'];
+        if (is_string($result['mask'])) {
+            $payload['mask'] = $result['mask'];
+        }
+
+        return response()->json($payload)->header('Cache-Control', 'no-store, private');
+    }
+
+    public function destroyIban(Request $request, Employee $employee, EmployeeIbanGuard $iban)
+    {
+        $user = Auth::user();
+        if (! $this->canReachEmployeeFile($user, $employee)) {
+            abort(404);
+        }
+
+        try {
+            $iban->remove($user, $employee, $request->input('confirm_iban_removal') === '1');
+        } catch (ValidationException $e) {
+            return redirect()->back()->withErrors($e->errors());
+        }
+
+        return redirect()->route('employees.edit', $employee)->with('success', 'IBAN eliminado.');
+    }
+
+    private function redactIban(string $message, Request $request, ?Employee $employee = null): string
+    {
+        $secrets = [];
+        $raw = $request->input('iban');
+        if (is_string($raw) && $raw !== '') {
+            $secrets[] = $raw;
+            $compact = strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $raw));
+            if ($compact !== '') {
+                $secrets[] = $compact;
+            }
+        }
+        $stored = $employee?->getAttribute('iban');
+        if (is_string($stored) && $stored !== '') {
+            $secrets[] = $stored;
+        }
+
+        return $secrets === [] ? $message : str_replace($secrets, '[omitido]', $message);
+    }
+
+    private function canReachEmployeeFile(User $user, Employee $employee): bool
+    {
+        if ($user->isSuperAdmin() || $user->isAdmin()) {
+            return true;
+        }
+        if ((int) $employee->user_id === (int) $user->id && $user->hasPermission('hr.employees.view_own')) {
+            return true;
+        }
+        if (! $user->hasPermission('hr.employees.view_store') && ! $user->hasPermission('hr.employees.edit')) {
+            return false;
+        }
+        $enforcedStoreId = $user->getEnforcedStoreId();
+        if ($enforcedStoreId === null) {
+            return true;
+        }
+        $employee->loadMissing('stores');
+
+        return $employee->stores->contains('id', $enforcedStoreId);
     }
 
     public function assignContractProfile(Request $request, Employee $employee, ContractProfileService $profiles): RedirectResponse
@@ -843,7 +972,7 @@ class EmployeeController extends Controller
         ]);
     }
 
-    public function edit(Employee $employee)
+    public function edit(Employee $employee, EmployeeIbanGuard $iban)
     {
         $user = Auth::user();
         if (! $user->hasPermission('hr.employees.edit')) {
@@ -863,14 +992,18 @@ class EmployeeController extends Controller
         $employee->load('stores');
         $jobPositions = JobPosition::orderBy('sort_order')->orderBy('name')->get();
         $contractCtx = $this->contractFormContext($employee);
+        $canViewIban = $iban->canView($user, $employee);
+        $canEditIban = $iban->canEdit($user, $employee);
+        $ibanMask = $canViewIban ? $iban->mask($employee) : null;
+        $ibanPresent = is_string($employee->iban) && trim($employee->iban) !== '';
 
-        return view('employees.edit', array_merge(
-            compact('employee', 'stores', 'users', 'roles', 'jobPositions'),
+        return response()->view('employees.edit', array_merge(
+            compact('employee', 'stores', 'users', 'roles', 'jobPositions', 'canViewIban', 'canEditIban', 'ibanMask', 'ibanPresent'),
             $contractCtx
-        ));
+        ))->header('Cache-Control', 'no-store, private');
     }
 
-    public function update(Request $request, Employee $employee)
+    public function update(Request $request, Employee $employee, EmployeeIbanGuard $iban)
     {
         $user = Auth::user();
         if (! $user->hasPermission('hr.employees.edit')) {
@@ -887,9 +1020,11 @@ class EmployeeController extends Controller
         $this->syncStoresFromBusinesses();
 
         try {
+            $this->prepareNameFields($request);
             $hasJobCatalog = JobPosition::count() > 0;
             $rules = [
-                'full_name' => 'required|string|max:255',
+                'first_name' => 'nullable|string|max:120',
+                'last_name' => 'nullable|string|max:120',
                 'dni' => 'required|string|max:255',
                 'phone' => 'nullable|string|max:255',
                 'email' => 'nullable|email|max:255',
@@ -899,6 +1034,7 @@ class EmployeeController extends Controller
                 'hours' => 'required|numeric|min:0',
                 'start_date' => 'required|date',
                 'end_date' => 'nullable|date|after:start_date',
+                'birth_date' => 'nullable|date|before_or_equal:today|after:1900-01-01',
                 'social_security' => 'nullable|string|max:255',
                 'iban' => 'nullable|string|max:255',
                 'gross_salary' => 'nullable|numeric|min:0',
@@ -921,7 +1057,9 @@ class EmployeeController extends Controller
                 $rules['position'] = 'required|string|max:255';
             }
             $validated = $request->validate($rules, [
-                'full_name.required' => 'El nombre completo es obligatorio.',
+                'birth_date.date' => 'La fecha de nacimiento no es válida.',
+                'birth_date.before_or_equal' => 'La fecha de nacimiento no puede ser posterior a hoy.',
+                'birth_date.after' => 'La fecha de nacimiento no es válida.',
                 'dni.required' => 'El DNI es obligatorio.',
                 'job_position_id.required' => 'Selecciona un puesto.',
                 'position.required' => 'El puesto es obligatorio.',
@@ -932,6 +1070,17 @@ class EmployeeController extends Controller
                 'store_ids.*.exists' => 'Una o más tiendas seleccionadas no existen. Por favor, recarga la página e intenta de nuevo.',
                 'contract_valid_from.required_with' => 'Indica desde cuándo aplica el perfil de jornada.',
             ]);
+            $this->rejectIncompleteNameChange(
+                $employee,
+                $validated['first_name'] ?? null,
+                $validated['last_name'] ?? null
+            );
+
+            unset($validated['full_name']);
+            $validated = array_merge($validated, Employee::officialNameAttributes(
+                $validated['first_name'] ?? null,
+                $validated['last_name'] ?? null
+            ));
 
             // Convertir user_id vacío a null
             if (empty($validated['user_id'])) {
@@ -979,6 +1128,18 @@ class EmployeeController extends Controller
                 unset($validated['gross_salary'], $validated['net_salary'], $validated['additional_hour_rate']);
             }
 
+            $ibanWrite = $iban->consume(
+                $request,
+                $user,
+                $employee,
+                (int) $employee->company_id,
+                $employee->stores->pluck('id')->all()
+            );
+            unset($validated['iban']);
+            if ($ibanWrite['write']) {
+                $validated['iban'] = $ibanWrite['value'];
+            }
+
             $storeIds = $validated['store_ids'];
             unset($validated['store_ids']);
             $contractPayload = $this->extractContractPayload($validated, $request);
@@ -995,19 +1156,31 @@ class EmployeeController extends Controller
                 $validated['hours'] = $this->legacyHoursForSave($employee, $contractPayload, $formHours);
 
                 $employee->update($validated);
-                $employee->stores()->sync($storeIds);
+                app(\App\Services\Workforce\PinService::class)->syncAssignments(
+                    $employee,
+                    $storeIds,
+                    $request->boolean('confirm_pin_regeneration'),
+                    $request->user()?->id,
+                );
                 $this->applyContractAssignmentIfNeeded($request->user(), $employee->fresh(), $contractPayload);
             });
 
-            return redirect()->route('employees.index')->with('success', 'Empleado actualizado correctamente.');
+            $returnTab = $request->input('return_tab');
+            $allowedTabs = ['personales', 'laborales', 'banco', 'documentos', 'acceso'];
+            $showUrl = route('employees.show', $employee);
+            if (is_string($returnTab) && in_array($returnTab, $allowedTabs, true)) {
+                $showUrl .= '?tab='.$returnTab;
+            }
+
+            return redirect()->to($showUrl)->with('success', 'Empleado actualizado correctamente.');
         } catch (ValidationException $e) {
             return redirect()->back()
                 ->withErrors($e->errors())
-                ->withInput();
+                ->withInput($request->except('iban'));
         } catch (\Exception $e) {
             return redirect()->back()
-                ->withErrors(['error' => 'Error al actualizar el empleado: '.$e->getMessage()])
-                ->withInput();
+                ->withErrors(['error' => 'Error al actualizar el empleado: '.$this->redactIban($e->getMessage(), $request, $employee)])
+                ->withInput($request->except('iban'));
         }
     }
 
@@ -1017,64 +1190,9 @@ class EmployeeController extends Controller
      */
     public function storeQuickUser(Request $request)
     {
-        try {
-            $companyId = session('company_id');
-            $validated = $request->validate([
-                'username' => 'required|string|max:255|unique:users,username',
-                'name' => 'required|string|max:255',
-                'email' => 'nullable|email|max:255',
-                'password' => 'required|string|min:6',
-                'role_id' => 'required|exists:roles,id',
-                'store_id' => 'nullable|exists:stores,id',
-            ]);
-
-            $effectiveRole = Auth::user()->getEffectiveRole();
-            if (! Auth::user()->isSuperAdmin() && $effectiveRole) {
-                $selectedRole = Role::find($validated['role_id']);
-                if ($selectedRole && $selectedRole->level < $effectiveRole->level) {
-                    return response()->json([
-                        'message' => 'No puedes asignar un rol de mayor nivel que el tuyo.',
-                    ], 422);
-                }
-            }
-
-            if (! empty($validated['store_id']) && $companyId) {
-                $store = Store::withoutGlobalScopes()->find($validated['store_id']);
-                if (! $store || (int) $store->company_id !== (int) $companyId) {
-                    return response()->json(['message' => 'La tienda seleccionada no pertenece a la empresa actual.'], 422);
-                }
-            }
-
-            if (empty($validated['store_id'])) {
-                $validated['store_id'] = null;
-            }
-            if (array_key_exists('email', $validated) && $validated['email'] === '') {
-                $validated['email'] = null;
-            }
-
-            // Asignar company_id de la sesión para que el usuario pertenezca a la empresa actual
-            $validated['company_id'] = $companyId;
-
-            $user = User::create($validated);
-            $user->load('role');
-
-            return response()->json([
-                'id' => $user->id,
-                'name' => $user->name,
-                'role_name' => $user->role->name,
-            ]);
-        } catch (\Illuminate\Validation\ValidationException $e) {
-            throw $e;
-        } catch (\Exception $e) {
-            Log::error('Error en storeQuickUser: '.$e->getMessage(), [
-                'trace' => $e->getTraceAsString(),
-                'request' => $request->except(['password']),
-            ]);
-
-            return response()->json([
-                'message' => 'Error al crear el usuario: '.$e->getMessage(),
-            ], 500);
-        }
+        return response()->json([
+            'message' => 'La cuenta del empleado se crea desde la ficha guardada y se activa por correo. No se puede elegir un rol desde aquí.',
+        ], 422);
     }
 
     public function destroy(Employee $employee)
@@ -1433,6 +1551,49 @@ class EmployeeController extends Controller
         $request->session()->put('pending_payroll_upload_id', $result['upload_id']);
 
         return redirect()->route('payroll.pending-send', ['token' => $token])->with('success', $result['message'] ?? '');
+    }
+
+    /**
+     * Una ficha antigua puede tener solo una parte del nombre.
+     * Guardar el IBAN u otros datos no exige completarla.
+     * Introducir una parte nueva sin la otra sí se rechaza, para no reescribir el nombre oficial a medias.
+     */
+    private function rejectIncompleteNameChange(Employee $employee, ?string $firstName, ?string $lastName): void
+    {
+        $firstName = $this->nullableName($firstName);
+        $lastName = $this->nullableName($lastName);
+        $storedFirst = $this->nullableName($employee->first_name);
+        $storedLast = $this->nullableName($employee->last_name);
+        $oneSideMissing = ($firstName === null) !== ($lastName === null);
+        $unchanged = $firstName === $storedFirst && $lastName === $storedLast;
+        if (! $oneSideMissing || $unchanged) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            $firstName === null ? 'first_name' : 'last_name' => $firstName === null
+                ? 'Indica también el nombre.'
+                : 'Indica también los apellidos.',
+        ]);
+    }
+
+    private function prepareNameFields(Request $request): void
+    {
+        $request->merge([
+            'first_name' => $this->nullableName($request->input('first_name')),
+            'last_name' => $this->nullableName($request->input('last_name')),
+        ]);
+    }
+
+    private function nullableName(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $trimmed = trim($value);
+
+        return $trimmed === '' ? null : $trimmed;
     }
 
     private function findEmployeeByFile($fileName, $pdfText = '')

@@ -32,7 +32,7 @@ DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_DATABASE=miramira
 DB_USERNAME=root
-DB_PASSWORD=tu_contraseña
+DB_PASSWORD=
 ```
 
 ### 4. Crear la base de datos
@@ -55,11 +55,15 @@ php artisan migrate
 php artisan db:seed
 ```
 
-Esto creará:
-- 4 roles (admin, manager, empleado, visor)
-- 4 tiendas (Luz del Tajo, Maquinista, Puerto Venecia, Xanadu)
-- 1 usuario administrador (usuario: `admin`, contraseña: `admin123`)
-- Datos de empresa iniciales
+Esto prepara roles, tiendas y datos de ejemplo. No crea ninguna cuenta.
+
+La primera cuenta, solo con la tabla de usuarios vacía:
+
+```bash
+php artisan user:create-admin USUARIO --password='una contraseña de al menos 8 caracteres' --super
+```
+
+El comando no modifica una cuenta existente y no usa una contraseña fija. El detalle está en `SEED_SUPERUSER.md`.
 
 ### 7. Iniciar servidor
 
@@ -71,9 +75,7 @@ php artisan serve
 
 Abre tu navegador en: http://localhost:8000
 
-**Credenciales por defecto:**
-- Usuario: `admin`
-- Contraseña: `admin123`
+Entra con la cuenta creada con `user:create-admin`. No hay usuario ni contraseña por defecto.
 
 ## Funcionalidades Implementadas
 
@@ -164,15 +166,11 @@ Para el despliegue en producción, asegúrate de configurar estas variables en t
 | `DB_PORT`      | Puerto MySQL                        | `3306`                  |
 | `DB_DATABASE`  | Nombre de la base de datos          | `miramira_prod`         |
 | `DB_USERNAME`  | Usuario MySQL                       | `miramira_user`         |
-| `DB_PASSWORD`  | Contraseña MySQL                    | *(segura)*              |
+| `DB_PASSWORD`  | Contraseña MySQL                    | Se define en el panel, no en el repositorio |
 
 ### Alternativa: URL única
 
-Muchos proveedores permiten usar `DATABASE_URL` en lugar de las variables separadas:
-
-```
-DATABASE_URL=mysql://usuario:contraseña@host:3306/nombre_bd
-```
+Muchos proveedores permiten usar `DATABASE_URL` en lugar de las variables separadas. El valor se guarda en el panel del alojamiento, no en este archivo.
 
 ### Otras variables importantes para producción
 

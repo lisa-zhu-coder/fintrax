@@ -21,22 +21,14 @@ class PortalAccessAdminController extends Controller
         $result = $this->access->activate($employee, $actor);
 
         $message = match ($result->channel) {
-            'email' => 'Invitación enviada a '.$result->maskedEmail.'. El enlace caduca y solo puede usarse una vez.',
+            'email' => 'Invitación enviada a '.$result->maskedEmail.'. El enlace caduca a las 72 horas y solo puede usarse una vez.',
             'existing' => 'Esta ficha ya usa la cuenta '.$result->username.'. Puede entrar en el portal con su usuario y contraseña actuales.',
-            default => 'Acceso temporal creado. Entrega el usuario y la contraseña a la empleada. Deberá cambiarla al entrar.',
+            'active' => 'La cuenta '.$result->username.' ya está activada. No se ha cambiado su contraseña ni su correo de acceso.',
+            default => 'No se ha creado la cuenta.',
         };
 
-        $redirect = redirect()
+        return redirect()
             ->route('employees.show', $employee)
             ->with('status', $message);
-
-        if ($result->channel === 'temporary') {
-            $redirect->with('portal_temporary_access', [
-                'username' => $result->username,
-                'password' => $result->temporaryPassword,
-            ]);
-        }
-
-        return $redirect;
     }
 }

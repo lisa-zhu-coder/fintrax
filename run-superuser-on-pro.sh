@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
-# Carga las variables de .env.production y ejecuta el seeder del superusuario.
-# Crea .env.production a partir de .env.production.example con las credenciales de PRO.
+# Neutralizado. Antes cargaba un entorno de producción y ejecutaba un seeder.
+# No lee archivos, no abre conexiones y no crea ni modifica cuentas.
 
-set -e
-if [ ! -f .env.production ]; then
-  echo "No existe .env.production. Copia .env.production.example a .env.production y rellena DB_*."
-  exit 1
-fi
-
-set -a
-source .env.production
-set +a
-
-php artisan db:seed --class=CreateSuperUserSeeder
+echo "Este script ya no se ejecuta."
+echo "No lee credenciales, no conecta con producción y no lanza seeders."
+echo "La primera cuenta se crea con un usuario y una contraseña elegidos:"
+echo "  php artisan user:create-admin USUARIO --password=... --super"
+echo "Solo funciona si la tabla de usuarios está vacía y no modifica cuentas existentes."
+exit 1

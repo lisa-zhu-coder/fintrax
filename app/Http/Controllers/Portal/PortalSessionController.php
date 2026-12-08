@@ -46,6 +46,12 @@ class PortalSessionController extends Controller
             ]);
         }
 
+        if (! $user->portalAccessIsActive()) {
+            throw ValidationException::withMessages([
+                'username' => ['Tu cuenta todavía no está activada. Abre el enlace del correo de invitación.'],
+            ]);
+        }
+
         try {
             $employee = $this->identity->resolve($user);
         } catch (PortalIdentityException $e) {
@@ -56,6 +62,7 @@ class PortalSessionController extends Controller
 
         Auth::login($user, false);
         $request->session()->regenerate();
+        \App\Http\Middleware\AuthenticatePasswordSession::storeCurrent($request);
         if ($user->isPortalEmployee()) {
             $request->session()->put('company_id', (int) $employee->company_id);
         }
@@ -69,6 +76,12 @@ class PortalSessionController extends Controller
 
     public function destroy(Request $request)
     {
+        $user = Auth::user();
+        if ($user) {
+            $user->setRememberToken(\Illuminate\Support\Str::random(60));
+            $user->save();
+        }
+        app(\App\Portal\PortalDeviceSession::class)->forget();
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();

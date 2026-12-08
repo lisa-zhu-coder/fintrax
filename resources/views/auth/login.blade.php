@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Iniciar sesión - Fintrax Smart Backoffice</title>
+    @include('partials.web-icons')
     
     <script>
         (function(){const s=localStorage.getItem('theme')||'system';const d=window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.classList.toggle('dark',s==='dark'||(s==='system'&&d));})();
@@ -141,11 +142,6 @@
                     Iniciar sesión
                 </button>
             </form>
-
-            <p class="mt-4 text-center text-sm text-slate-600 dark:text-slate-400">
-                ¿No tienes cuenta?
-                <a href="{{ route('register') }}" class="font-semibold text-brand-600 dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300">Registrarse</a>
-            </p>
         </div>
     </div>
     <style>.auth-theme-btn.active{background:rgb(226 232 240);}.dark .auth-theme-btn.active{background:rgb(71 85 105);}</style>

@@ -9,7 +9,7 @@
 - ✅ Controladores creados (Auth, Dashboard, Financial, Orders, Employees, etc.)
 - ✅ Modelos definidos (User, Company, Store, FinancialEntry, etc.)
 - ✅ Migraciones listas (15 migraciones)
-- ✅ Seeders configurados (creará usuario admin: `admin` / `admin123`)
+- ✅ Seeders configurados. No crean una cuenta; la primera se hace con `user:create-admin`.
 - ✅ Rutas definidas en `routes/web.php`
 - ✅ Vistas Blade creadas
 
@@ -40,7 +40,7 @@
 
 4. **Datos iniciales**
    - Se cargarán con: `php artisan db:seed`
-   - Creará usuario admin: `admin` / `admin123`
+   - No crea usuarios. La primera cuenta es `php artisan user:create-admin USUARIO --password=... --super`.
    - Tiempo estimado: 1 minuto
 
 ## 🚀 Cómo proceder cuando termine la instalación
@@ -67,7 +67,7 @@ Este script hará automáticamente:
 ### Paso 3: Abrir en el navegador
 - URL: **http://127.0.0.1:8000**
 - Usuario: **admin**
-- Contraseña: **admin123**
+- Contraseña: la elegida al crear la cuenta. No hay una contraseña fija.
 
 ## 📊 Funcionalidades del Dashboard
 

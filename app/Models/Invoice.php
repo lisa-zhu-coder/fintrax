@@ -10,14 +10,15 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Invoice extends Model
 {
-    use SoftDeletes, BelongsToCompany;
-    
+    use BelongsToCompany, SoftDeletes;
+
     protected $fillable = [
         'company_id',
         'date',
         'invoice_number',
         'total_amount',
         'supplier_name',
+        'supplier_cif',
         'details',
         'file_path',
         'payment_method',
@@ -53,6 +54,7 @@ class Invoice extends Model
     {
         $totalAmount = (float) ($this->total_amount ?? 0);
         $paidAmount = (float) ($this->paid_amount ?? 0);
+
         return max(0, $totalAmount - $paidAmount);
     }
 }

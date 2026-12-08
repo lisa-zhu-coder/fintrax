@@ -20,25 +20,34 @@ class PinAdminController extends Controller
 
     public function store(Request $request, Employee $employee): JsonResponse|RedirectResponse
     {
-        $validated = $request->validate([
-            'store_id' => 'required|exists:stores,id',
-            'pin' => 'required|string',
+        $request->validate([
+            'confirm' => ['accepted'],
+        ], [
+            'confirm.accepted' => 'Confirma la regeneración. El PIN anterior dejará de valer en todas las tiendas.',
         ]);
 
-        $this->pins->assign(
-            $employee,
-            (int) $validated['store_id'],
-            $validated['pin'],
-            Auth::id(),
-        );
+        $pin = $this->pins->regenerate($employee, Auth::id());
+        $account = $employee->user;
+        $canConsult = $account
+            && $account->portalAccessIsActive()
+            && is_string($account->email)
+            && filter_var($account->email, FILTER_VALIDATE_EMAIL);
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'ok' => true,
-                'message' => 'PIN actualizado. El valor no se vuelve a mostrar.',
+                'message' => 'PIN generado. El valor no se muestra por aquí.',
             ], 201);
         }
 
-        return redirect()->back()->with('success', 'PIN Workforce actualizado.');
+        $redirect = redirect()->back()->with('success', $canConsult
+            ? 'PIN generado. El empleado puede consultarlo en Workforce Móvil y recibirá un aviso sin el número.'
+            : 'PIN generado. Se muestra una sola vez porque esta ficha no tiene una cuenta de portal activa.');
+
+        if (! $canConsult) {
+            $redirect->with('pin_once', $pin);
+        }
+
+        return $redirect;
     }
 }

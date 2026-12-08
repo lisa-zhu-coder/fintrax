@@ -809,7 +809,8 @@ class HourSettlementPhase453Test extends TestCase
     private function employeePayload(array $extra = []): array
     {
         return array_merge([
-            'full_name' => 'Ana Bolsa',
+            'first_name' => 'Ana',
+            'last_name' => 'Bolsa',
             'dni' => '00000000A',
             'hours' => 40,
             'start_date' => '2026-11-01',

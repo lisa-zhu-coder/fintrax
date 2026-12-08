@@ -15,8 +15,7 @@ docker compose up --build
 
 Abre **http://127.0.0.1:8000** en el navegador.
 
-- **Login:** `admin`
-- **Contraseña:** `admin123`
+- **Cuenta:** la creada con `php artisan user:create-admin`. No hay usuario ni contraseña fijos.
 
 ---
 
@@ -43,7 +42,7 @@ Abre **http://127.0.0.1:8000** en el navegador.
    ./ver-proyecto.sh
    ```
 
-   Abre **http://127.0.0.1:8000**. Login: `admin` / `admin123`.
+   Abre **http://127.0.0.1:8000** e inicia sesión con la cuenta creada con `user:create-admin`.
 
 ---
 
@@ -73,4 +72,4 @@ Abre **http://127.0.0.1:8000** en el navegador.
 | Homebrew | Homebrew + PHP         | `./ver-proyecto.sh`      |
 | MAMP     | MAMP + Composer        | `./ver-proyecto.sh`      |
 
-Siempre que el servidor esté en marcha: **http://127.0.0.1:8000** → Login: `admin` / `admin123`.
+Siempre que el servidor esté en marcha: **http://127.0.0.1:8000**, con la cuenta creada con `user:create-admin`.

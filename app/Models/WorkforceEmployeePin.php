@@ -15,6 +15,9 @@ class WorkforceEmployeePin extends Model
         'employee_id',
         'store_id',
         'pin_hash',
+        'pin_encrypted',
+        'pin_lookup',
+        'pin_key_version',
         'is_active',
         'failed_attempts',
         'locked_until',
@@ -25,6 +28,7 @@ class WorkforceEmployeePin extends Model
 
     protected $casts = [
         'is_active' => 'boolean',
+        'pin_key_version' => 'integer',
         'failed_attempts' => 'integer',
         'locked_until' => 'datetime',
         'rotated_at' => 'datetime',
@@ -33,6 +37,8 @@ class WorkforceEmployeePin extends Model
 
     protected $hidden = [
         'pin_hash',
+        'pin_encrypted',
+        'pin_lookup',
     ];
 
     public function employee(): BelongsTo

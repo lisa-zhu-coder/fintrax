@@ -93,6 +93,8 @@ trait UsesPublishedSchema
             $table->unsignedBigInteger('company_id')->nullable();
             $table->unsignedInteger('sort_order')->default(0);
             $table->string('full_name');
+            $table->string('first_name')->nullable();
+            $table->string('last_name')->nullable();
             $table->string('position');
             $table->decimal('hours', 5, 2);
             $table->date('start_date');
@@ -142,6 +144,7 @@ trait UsesPublishedSchema
             $table->date('date');
             $table->decimal('total_amount', 10, 2);
             $table->string('supplier_name');
+            $table->string('supplier_cif', 32)->nullable();
             $table->text('details')->nullable();
             $table->string('file_path')->nullable();
             $table->string('payment_method')->nullable();

@@ -7,6 +7,6 @@ if ! command -v docker &>/dev/null; then
   exit 1
 fi
 echo "▶ Miramira Dashboard (Docker)"
-echo "  Abre http://127.0.0.1:8000 — Login: admin / admin123"
+echo "  Abre http://127.0.0.1:8000. La primera cuenta se crea con user:create-admin."
 echo ""
 docker compose up --build

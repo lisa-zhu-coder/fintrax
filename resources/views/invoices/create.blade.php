@@ -25,10 +25,17 @@
             </div>
         @endif
         
-        @if(session('from_upload') && isset($uploadedFileName))
-            <div class="mb-4 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm text-brand-700">
-                <p class="font-semibold">Archivo subido: {{ $uploadedFileName }}</p>
-                <p class="mt-1 text-xs">Los datos extraídos se han prellenado automáticamente. Revisa y completa los campos antes de guardar.</p>
+        @if(! empty($uploadedFileName))
+            <div class="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+                <div class="flex flex-wrap items-center gap-2">
+                    <p class="font-semibold">Archivo subido: {{ $uploadedFileName }}</p>
+                    @include('invoices._reading_badge', [
+                        'source' => $extractionSource ?? 'rules',
+                        'done' => true,
+                        'label' => $extractionLabel ?? null,
+                    ])
+                </div>
+                <p class="mt-1 text-xs text-slate-500">Revisa y completa los campos antes de guardar.</p>
             </div>
         @endif
         
@@ -61,6 +68,14 @@
                 </label>
 
                 <label class="block">
+                    <span class="text-xs font-semibold text-slate-700">CIF del proveedor</span>
+                    <input type="text" name="supplier_cif" value="{{ old('supplier_cif', $extractedData['supplier_cif'] ?? '') }}" maxlength="32" class="mt-1 w-full rounded-xl border {{ $errors->has('supplier_cif') ? 'border-rose-400' : 'border-slate-200' }} bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
+                    @error('supplier_cif')
+                        <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
+                    @enderror
+                </label>
+
+                <label class="block">
                     <span class="text-xs font-semibold text-slate-700">Importe total (€) *</span>
                     <input type="number" name="total_amount" step="0.01" min="0" value="{{ old('total_amount', $extractedData['total_amount'] ?? '') }}" required class="mt-1 w-full rounded-xl border {{ $errors->has('total_amount') ? 'border-rose-400' : 'border-slate-200' }} bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4"/>
                     @error('total_amount')
@@ -72,8 +87,8 @@
                     <span class="text-xs font-semibold text-slate-700">Método de pago</span>
                     <select name="payment_method" class="mt-1 w-full rounded-xl border {{ $errors->has('payment_method') ? 'border-rose-400' : 'border-slate-200' }} bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4">
                         <option value="">Selecciona un método</option>
-                        <option value="cash" {{ old('payment_method') === 'cash' ? 'selected' : '' }}>Efectivo</option>
-                        <option value="card" {{ old('payment_method') === 'card' ? 'selected' : '' }}>Tarjeta</option>
+                        <option value="cash" {{ old('payment_method', $extractedData['payment_method'] ?? '') === 'cash' ? 'selected' : '' }}>Efectivo</option>
+                        <option value="card" {{ old('payment_method', $extractedData['payment_method'] ?? '') === 'card' ? 'selected' : '' }}>Tarjeta</option>
                     </select>
                     @error('payment_method')
                         <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
@@ -83,8 +98,8 @@
                 <label class="block">
                     <span class="text-xs font-semibold text-slate-700">Estado *</span>
                     <select name="status" required class="mt-1 w-full rounded-xl border {{ $errors->has('status') ? 'border-rose-400' : 'border-slate-200' }} bg-white px-3 py-2 text-sm outline-none ring-brand-200 focus:ring-4">
-                        <option value="pendiente" {{ old('status', 'pendiente') === 'pendiente' ? 'selected' : '' }}>Pendiente</option>
-                        <option value="pagada" {{ old('status') === 'pagada' ? 'selected' : '' }}>Pagada</option>
+                        <option value="pendiente" {{ old('status', $extractedData['status'] ?? 'pendiente') === 'pendiente' ? 'selected' : '' }}>Pendiente</option>
+                        <option value="pagada" {{ old('status', $extractedData['status'] ?? 'pendiente') === 'pagada' ? 'selected' : '' }}>Pagada</option>
                     </select>
                     @error('status')
                         <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>

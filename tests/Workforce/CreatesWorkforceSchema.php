@@ -7,8 +7,21 @@ use Illuminate\Support\Facades\Schema;
 
 trait CreatesWorkforceSchema
 {
+    protected function configurePinKeys(): void
+    {
+        config([
+            'workforce.pin_crypto.version' => 1,
+            'workforce.pin_crypto.cipher_key' => 'base64:'.base64_encode(str_repeat('a', 32)),
+            'workforce.pin_crypto.lookup_key' => 'base64:'.base64_encode(str_repeat('b', 32)),
+            'workforce.pin_crypto.previous_version' => null,
+            'workforce.pin_crypto.previous_cipher_key' => null,
+            'workforce.pin_crypto.previous_lookup_key' => null,
+        ]);
+    }
+
     protected function createWorkforceSchema(): void
     {
+        $this->configurePinKeys();
         Schema::create('companies', function (Blueprint $table) {
             $table->id();
             $table->string('name');
@@ -90,6 +103,9 @@ trait CreatesWorkforceSchema
             $table->id();
             $table->foreignId('company_id')->constrained('companies');
             $table->string('full_name');
+            $table->string('first_name')->nullable();
+            $table->string('last_name')->nullable();
+            $table->date('birth_date')->nullable();
             $table->string('dni')->nullable();
             $table->string('social_security')->nullable();
             $table->string('position')->nullable();
@@ -188,6 +204,9 @@ trait CreatesWorkforceSchema
             $table->foreignId('employee_id')->constrained('employees');
             $table->foreignId('store_id')->constrained('stores');
             $table->string('pin_hash');
+            $table->text('pin_encrypted')->nullable();
+            $table->char('pin_lookup', 64)->nullable();
+            $table->unsignedSmallInteger('pin_key_version')->nullable();
             $table->boolean('is_active')->default(true);
             $table->unsignedInteger('failed_attempts')->default(0);
             $table->timestamp('locked_until')->nullable();
@@ -196,6 +215,7 @@ trait CreatesWorkforceSchema
             $table->unsignedBigInteger('created_by')->nullable();
             $table->timestamps();
             $table->unique(['employee_id', 'store_id']);
+            $table->unique(['store_id', 'pin_lookup'], 'workforce_employee_pins_store_lookup_unique');
         });
 
         Schema::create('workforce_shifts', function (Blueprint $table) {

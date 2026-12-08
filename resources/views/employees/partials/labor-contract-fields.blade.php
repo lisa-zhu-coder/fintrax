@@ -102,13 +102,13 @@
     ];
 @endphp
 
-<div class="md:col-span-2 rounded-xl border border-emerald-200/80 dark:border-emerald-800/80 bg-white/80 dark:bg-slate-800/50 p-3 sm:p-4 space-y-3"
+<div class="ef-group space-y-3"
      id="labor-contract-block"
      data-profiles='@json($profilesPayload)'
      data-current='@json($currentMeta)'
      data-habitual-hours="{{ $fmtHours($habitualHours) ?? '' }}">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="text-xs font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-200">Contrato y jornada</p>
+    <div class="ef-section-row">
+        <h3 class="ef-subtitle">Contrato y jornada</h3>
         @if($contractFeatureEnabled && (auth()->user()->hasPermission('settings.workforce_contract_profiles.view') || auth()->user()->hasPermission('settings.workforce_contract_profiles.edit')))
             <a href="{{ route('settings.workforce.contract-profiles') }}" class="text-[11px] font-semibold text-[#1F8F84] hover:underline">Gestionar tipos de jornada</a>
         @endif
@@ -120,7 +120,7 @@
     <div id="habitual-readonly" class="space-y-1.5 {{ $forceHabitualEdit ? 'hidden' : '' }}">
         <div class="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-                <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Jornada habitual</p>
+                <p class="{{ $mode === 'edit' ? 'ef-label' : 'text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400' }}">Jornada habitual</p>
                 <p class="text-sm text-slate-900 dark:text-slate-100">
                     <span class="font-semibold">{{ $fmtHours($habitualHours) ?? '—' }} h/semana</span>
                     @if($habitualProfileName)

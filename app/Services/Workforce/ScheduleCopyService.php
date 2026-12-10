@@ -154,8 +154,9 @@ final class ScheduleCopyService
     }
 
     /**
-     * Copia o intercambia la planificación semanal (solo turnos) entre dos empleados del mismo borrador.
-     * Las ausencias nunca se transfieren.
+     * Copia o intercambia la planificación semanal (turnos y ausencias del borrador)
+     * entre dos empleados. Las ausencias ligadas a vacaciones de RR. HH. bloquean
+     * toda la operación: no se mueve una parte y se deja el resto.
      *
      * @return array{
      *   ok: bool,
@@ -169,6 +170,7 @@ final class ScheduleCopyService
      *   warnings: list<string>,
      *   created_shift_ids: list<int>,
      *   removed_shift_ids: list<int>,
+     *   created_absence_ids: list<int>,
      *   reassignments: list<array{shift_id:int, from_employee_id:int, to_employee_id:int}>,
      *   undo: array<string, mixed>
      * }
@@ -206,34 +208,74 @@ final class ScheduleCopyService
         $conflictsSwap = [];
         $warnings = [];
 
-        if ($fromAbsences->isNotEmpty()) {
-            $warnings[] = 'Las ausencias de origen ('.$fromAbsences->count().') no se transfieren.';
+        foreach ($this->officialAbsenceConflicts($fromAbsences, 'origen') as $message) {
+            $conflictsCopy[] = $message;
+            $conflictsSwap[] = $message;
         }
-        if ($toAbsences->isNotEmpty()) {
-            $warnings[] = 'Las ausencias de destino ('.$toAbsences->count().') se mantienen intactas.';
+        foreach ($this->officialAbsenceConflicts($toAbsences, 'destino') as $message) {
+            $conflictsSwap[] = $message;
+        }
+        foreach ($toAbsences as $absence) {
+            if (! $absence->vacation_day_id) {
+                continue;
+            }
+            $overlapsIncoming = $fromShifts->contains(function ($shift) use ($absence) {
+                foreach ($this->shiftSlotsPayload($shift) as $slot) {
+                    $day = substr((string) $slot['starts_at'], 0, 10);
+                    $start = $absence->starts_on?->toDateString() ?? '';
+                    $end = $absence->ends_on?->toDateString() ?? $start;
+                    if ($day !== '' && $start !== '' && $day >= $start && $day <= $end) {
+                        return true;
+                    }
+                }
+
+                return false;
+            }) || $fromAbsences->contains(fn ($incoming) => $this->absenceRangesOverlap($incoming, $absence));
+            if ($overlapsIncoming) {
+                $day = $absence->starts_on?->format('d/m/Y') ?: 'la fecha indicada';
+                $conflictsCopy[] = 'El destino tiene una ausencia de RR. HH. el '.$day.'. No se ha copiado nada encima.';
+            }
         }
 
-        if ($fromShifts->isEmpty()) {
-            $conflictsCopy[] = 'El empleado de origen no tiene turnos que copiar.';
+        if ($fromShifts->isEmpty() && $fromAbsences->isEmpty()) {
+            $conflictsCopy[] = 'El empleado de origen no tiene turnos ni ausencias que copiar.';
         }
 
-        // Turnos de origen vs ausencias del destino (afecta copiar e intercambiar).
+        foreach ($fromAbsences as $absence) {
+            foreach ($toAbsences as $other) {
+                if ($this->absenceRangesOverlap($absence, $other)) {
+                    $conflictsCopy[] = 'El destino ya tiene una ausencia entre '
+                        .$other->starts_on?->format('d/m/Y').' y '.$other->ends_on?->format('d/m/Y')
+                        .'. No se ha copiado nada.';
+                    break 2;
+                }
+            }
+        }
+
+        // Copiar deja las ausencias del destino en su sitio: un turno nuevo no puede caer encima.
         foreach ($fromShifts as $shift) {
             $slots = $this->shiftSlotsPayload($shift);
             try {
                 $this->conflicts->assertNoAbsenceConflict($draft, $toEmployeeId, $slots);
             } catch (ValidationException $e) {
-                $label = $this->shiftConflictLabel($shift, $toEmployeeId, $e);
-                $conflictsCopy[] = $label;
-                $conflictsSwap[] = $label;
+                $conflictsCopy[] = $this->shiftConflictLabel($shift, $toEmployeeId, $e);
             }
         }
 
-        // Turnos de destino vs ausencias del origen (solo intercambiar).
+        // Al intercambiar, turnos y ausencias viajan juntos. El conflicto nuevo es
+        // una vacación oficial de la persona que recibe los turnos.
+        foreach ($fromShifts as $shift) {
+            $slots = $this->shiftSlotsPayload($shift);
+            try {
+                $this->conflicts->assertNoVacationDayConflict($toEmployeeId, $slots);
+            } catch (ValidationException $e) {
+                $conflictsSwap[] = $this->shiftConflictLabel($shift, $toEmployeeId, $e);
+            }
+        }
         foreach ($toShifts as $shift) {
             $slots = $this->shiftSlotsPayload($shift);
             try {
-                $this->conflicts->assertNoAbsenceConflict($draft, $fromEmployeeId, $slots);
+                $this->conflicts->assertNoVacationDayConflict($fromEmployeeId, $slots);
             } catch (ValidationException $e) {
                 $conflictsSwap[] = $this->shiftConflictLabel($shift, $fromEmployeeId, $e);
             }
@@ -241,7 +283,7 @@ final class ScheduleCopyService
 
         $replaceCount = $toShifts->count();
         if ($replaceCount > 0) {
-            $warnings[] = 'Al copiar se sustituirán '.$replaceCount.' turno(s) existentes del empleado destino. Se reemplaza su planificación actual; las ausencias se conservan.';
+            $warnings[] = 'Al copiar se sustituirán '.$replaceCount.' turno(s) existentes del empleado destino. Las ausencias del destino no se sustituyen.';
         }
 
         $conflicts = $mode === 'swap' ? $conflictsSwap : $conflictsCopy;
@@ -261,7 +303,9 @@ final class ScheduleCopyService
             'warnings' => $warnings,
             'created_shift_ids' => [],
             'removed_shift_ids' => [],
+            'created_absence_ids' => [],
             'reassignments' => [],
+            'absence_reassignments' => [],
             'undo' => [],
         ];
 
@@ -277,6 +321,8 @@ final class ScheduleCopyService
             $actor,
             $fromShifts,
             $toShifts,
+            $fromAbsences,
+            $toAbsences,
             $resultBase,
             $storeId,
         ) {
@@ -284,6 +330,9 @@ final class ScheduleCopyService
             $createdFingerprints = [];
             $removedIds = [];
             $reassignments = [];
+            $createdAbsenceIds = [];
+            $createdAbsenceFingerprints = [];
+            $absenceReassignments = [];
 
             if ($mode === 'swap') {
                 foreach ($fromShifts as $shift) {
@@ -306,6 +355,26 @@ final class ScheduleCopyService
                         'fingerprint' => $this->shiftFingerprint($shift->fresh('slots')),
                     ];
                 }
+                foreach ($fromAbsences as $absence) {
+                    $absence->employee_id = $toEmployeeId;
+                    $absence->save();
+                    $absenceReassignments[] = [
+                        'absence_id' => (int) $absence->id,
+                        'from_employee_id' => $fromEmployeeId,
+                        'to_employee_id' => $toEmployeeId,
+                        'fingerprint' => $this->absenceFingerprint($absence->fresh()),
+                    ];
+                }
+                foreach ($toAbsences as $absence) {
+                    $absence->employee_id = $fromEmployeeId;
+                    $absence->save();
+                    $absenceReassignments[] = [
+                        'absence_id' => (int) $absence->id,
+                        'from_employee_id' => $toEmployeeId,
+                        'to_employee_id' => $fromEmployeeId,
+                        'fingerprint' => $this->absenceFingerprint($absence->fresh()),
+                    ];
+                }
             } else {
                 // Soft-delete: conserva IDs/uuid para restaurar sin romper referencias.
                 foreach ($toShifts as $shift) {
@@ -318,6 +387,25 @@ final class ScheduleCopyService
                     $created = $this->plans->createShift($draft, $payload, $actor);
                     $createdIds[] = (int) $created->id;
                     $createdFingerprints[(int) $created->id] = $this->shiftFingerprint($created);
+                }
+
+                foreach ($fromAbsences as $absence) {
+                    $createdAbsence = WorkforceScheduleAbsence::create([
+                        'plan_version_id' => $draft->id,
+                        'employee_id' => $toEmployeeId,
+                        'absence_type_id' => $absence->absence_type_id,
+                        'starts_on' => $absence->starts_on,
+                        'ends_on' => $absence->ends_on,
+                        'starts_at' => $absence->starts_at,
+                        'ends_at' => $absence->ends_at,
+                        'coverage_mode' => $absence->coverage_mode,
+                        'covered_minutes' => $absence->covered_minutes,
+                        'approval_status' => $absence->approval_status,
+                        'vacation_day_id' => null,
+                        'notes' => $absence->notes,
+                    ]);
+                    $createdAbsenceIds[] = (int) $createdAbsence->id;
+                    $createdAbsenceFingerprints[(int) $createdAbsence->id] = $this->absenceFingerprint($createdAbsence);
                 }
             }
 
@@ -333,11 +421,15 @@ final class ScheduleCopyService
                     'to_employee_id' => $toEmployeeId,
                     'source_shift_ids' => $fromShifts->pluck('id')->all(),
                     'target_shift_ids' => $toShifts->pluck('id')->all(),
+                    'source_absence_ids' => $fromAbsences->pluck('id')->all(),
+                    'target_absence_ids' => $toAbsences->pluck('id')->all(),
                 ],
                 'after' => [
                     'created_shift_ids' => $createdIds,
                     'removed_shift_ids' => $removedIds,
+                    'created_absence_ids' => $createdAbsenceIds,
                     'reassignments' => $reassignments,
+                    'absence_reassignments' => $absenceReassignments,
                 ],
                 'ip_address' => request()->ip(),
                 'user_agent' => request()->userAgent(),
@@ -346,15 +438,20 @@ final class ScheduleCopyService
             return array_merge($resultBase, [
                 'created_shift_ids' => $createdIds,
                 'removed_shift_ids' => $removedIds,
+                'created_absence_ids' => $createdAbsenceIds,
                 'reassignments' => $reassignments,
+                'absence_reassignments' => $absenceReassignments,
                 'undo' => [
                     'mode' => $mode,
                     'plan_version_id' => (int) $draft->id,
                     'from_employee_id' => $fromEmployeeId,
                     'to_employee_id' => $toEmployeeId,
                     'reassignments' => $reassignments,
+                    'absence_reassignments' => $absenceReassignments,
                     'created_shift_ids' => $createdIds,
                     'created_fingerprints' => $createdFingerprints,
+                    'created_absence_ids' => $createdAbsenceIds,
+                    'created_absence_fingerprints' => $createdAbsenceFingerprints,
                     'removed_shift_ids' => $removedIds,
                 ],
             ]);
@@ -409,6 +506,16 @@ final class ScheduleCopyService
                     $shift->employee_id = (int) ($row['from_employee_id'] ?? $shift->employee_id);
                     $shift->save();
                 }
+                foreach ($undo['absence_reassignments'] ?? [] as $row) {
+                    $absence = $draft->absences()->whereKey((int) ($row['absence_id'] ?? 0))->first();
+                    if (! $absence) {
+                        throw ValidationException::withMessages([
+                            'undo' => 'No se puede deshacer: falta la ausencia #'.((int) ($row['absence_id'] ?? 0)).'.',
+                        ]);
+                    }
+                    $absence->employee_id = (int) ($row['from_employee_id'] ?? $absence->employee_id);
+                    $absence->save();
+                }
             } else {
                 foreach ($undo['created_shift_ids'] ?? [] as $id) {
                     $shift = WorkforceScheduleShift::query()
@@ -422,6 +529,18 @@ final class ScheduleCopyService
                     }
                     // Soft-delete de las copias: no reescribe histórico publicado.
                     $shift->delete();
+                }
+                foreach ($undo['created_absence_ids'] ?? [] as $id) {
+                    $absence = WorkforceScheduleAbsence::query()
+                        ->where('plan_version_id', $draft->id)
+                        ->whereKey((int) $id)
+                        ->first();
+                    if (! $absence) {
+                        throw ValidationException::withMessages([
+                            'undo' => 'No se puede deshacer: la ausencia copiada #'.((int) $id).' ya no existe o fue modificada.',
+                        ]);
+                    }
+                    $absence->delete();
                 }
                 foreach ($undo['removed_shift_ids'] ?? [] as $id) {
                     $shift = WorkforceScheduleShift::withTrashed()
@@ -484,6 +603,23 @@ final class ScheduleCopyService
                 }
             }
 
+            foreach ($undo['absence_reassignments'] ?? [] as $row) {
+                $absenceId = (int) ($row['absence_id'] ?? 0);
+                $expectedEmployee = (int) ($row['to_employee_id'] ?? 0);
+                $absence = $draft->absences()->whereKey($absenceId)->first();
+                if (! $absence) {
+                    $blockers[] = 'La ausencia #'.$absenceId.' ya no existe en este borrador.';
+                    continue;
+                }
+                if ((int) $absence->employee_id !== $expectedEmployee) {
+                    $blockers[] = 'La ausencia #'.$absenceId.' cambió de empleado después de la transferencia.';
+                }
+                $expectedFp = (string) ($row['fingerprint'] ?? '');
+                if ($expectedFp !== '' && $this->absenceFingerprint($absence) !== $expectedFp) {
+                    $blockers[] = 'La ausencia #'.$absenceId.' fue editada después de la transferencia.';
+                }
+            }
+
             return $blockers;
         }
 
@@ -507,6 +643,26 @@ final class ScheduleCopyService
             }
         }
 
+        $absenceFingerprints = $undo['created_absence_fingerprints'] ?? [];
+        foreach ($undo['created_absence_ids'] ?? [] as $id) {
+            $absenceId = (int) $id;
+            $absence = WorkforceScheduleAbsence::query()
+                ->where('plan_version_id', $draft->id)
+                ->whereKey($absenceId)
+                ->first();
+            if (! $absence) {
+                $blockers[] = 'La ausencia copiada #'.$absenceId.' ya no existe (eliminada o fuera de este borrador).';
+                continue;
+            }
+            if ($toEmployeeId > 0 && (int) $absence->employee_id !== $toEmployeeId) {
+                $blockers[] = 'La ausencia copiada #'.$absenceId.' ya no pertenece al empleado destino.';
+            }
+            $expectedFp = (string) ($absenceFingerprints[$absenceId] ?? $absenceFingerprints[(string) $absenceId] ?? '');
+            if ($expectedFp !== '' && $this->absenceFingerprint($absence) !== $expectedFp) {
+                $blockers[] = 'La ausencia copiada #'.$absenceId.' fue editada después de la copia.';
+            }
+        }
+
         foreach ($undo['removed_shift_ids'] ?? [] as $id) {
             $shiftId = (int) $id;
             $shift = WorkforceScheduleShift::withTrashed()
@@ -523,6 +679,51 @@ final class ScheduleCopyService
         }
 
         return $blockers;
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, WorkforceScheduleAbsence>  $absences
+     * @return list<string>
+     */
+    private function officialAbsenceConflicts($absences, string $who): array
+    {
+        $messages = [];
+        foreach ($absences as $absence) {
+            if (! $absence->vacation_day_id) {
+                continue;
+            }
+            $day = $absence->starts_on?->format('d/m/Y') ?: 'la fecha indicada';
+            $messages[] = 'La ausencia del '.$day.' ('.$who.') está vinculada a vacaciones de RR. HH. No se ha movido ningún turno ni ninguna ausencia.';
+        }
+
+        return $messages;
+    }
+
+    private function absenceRangesOverlap(WorkforceScheduleAbsence $left, WorkforceScheduleAbsence $right): bool
+    {
+        $leftStart = $left->starts_on?->toDateString() ?? '';
+        $leftEnd = $left->ends_on?->toDateString() ?? $leftStart;
+        $rightStart = $right->starts_on?->toDateString() ?? '';
+        $rightEnd = $right->ends_on?->toDateString() ?? $rightStart;
+
+        return $leftStart !== '' && $rightStart !== '' && $leftStart <= $rightEnd && $rightStart <= $leftEnd;
+    }
+
+    private function absenceFingerprint(WorkforceScheduleAbsence $absence): string
+    {
+        return hash('sha256', implode('|', [
+            (string) $absence->id,
+            (string) $absence->employee_id,
+            (string) $absence->absence_type_id,
+            (string) ($absence->starts_on?->toDateString() ?? ''),
+            (string) ($absence->ends_on?->toDateString() ?? ''),
+            (string) ($absence->getRawOriginal('starts_at') ?? ''),
+            (string) ($absence->getRawOriginal('ends_at') ?? ''),
+            (string) ($absence->coverage_mode ?? ''),
+            (string) ($absence->covered_minutes ?? ''),
+            (string) ($absence->approval_status ?? ''),
+            (string) ($absence->notes ?? ''),
+        ]));
     }
 
     private function shiftFingerprint(WorkforceScheduleShift $shift): string

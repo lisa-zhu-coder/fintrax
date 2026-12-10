@@ -112,7 +112,20 @@ final class ScheduleConflictService
                     'slots' => 'Conflicto con una ausencia planificada ese día.',
                 ]);
             }
+        }
 
+        $this->assertNoVacationDayConflict($employeeId, $slots);
+    }
+
+    /**
+     * Vacaciones oficiales de RR. HH. El registro no vive en el borrador y no se mueve con la planificación.
+     *
+     * @param  list<array{starts_at: mixed, ends_at: mixed}>  $slots
+     */
+    public function assertNoVacationDayConflict(int $employeeId, array $slots): void
+    {
+        foreach ($slots as $slot) {
+            $day = CarbonImmutable::parse($slot['starts_at'])->toDateString();
             $onVacation = EmployeeVacationDay::query()
                 ->where('employee_id', $employeeId)
                 ->whereDate('date', $day)

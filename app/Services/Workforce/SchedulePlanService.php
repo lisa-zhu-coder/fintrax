@@ -313,6 +313,7 @@ final class SchedulePlanService
     {
         $draft = $absence->planVersion;
         $this->assertDraft($draft);
+        $this->assertAbsenceDeletableFromDraft($absence);
 
         return DB::transaction(function () use ($absence, $actor, $draft) {
             $before = $absence->toArray();
@@ -351,6 +352,8 @@ final class SchedulePlanService
         return DB::transaction(function () use ($draft, $shiftIds, $absenceIds, $actor) {
             $shiftsOut = [];
             $absencesOut = [];
+            $loadedShifts = [];
+            $loadedAbsences = [];
 
             foreach ($shiftIds as $id) {
                 $shift = $draft->shifts()->with('slots')->whereKey($id)->first();
@@ -359,7 +362,7 @@ final class SchedulePlanService
                         'shifts' => 'El turno #'.$id.' ya no está disponible en este borrador.',
                     ]);
                 }
-                $shiftsOut[] = $this->deleteShift($shift, $actor);
+                $loadedShifts[] = $shift;
             }
 
             foreach ($absenceIds as $id) {
@@ -369,6 +372,15 @@ final class SchedulePlanService
                         'absences' => 'La ausencia #'.$id.' ya no está disponible en este borrador.',
                     ]);
                 }
+                $this->assertAbsenceDeletableFromDraft($absence);
+                $loadedAbsences[] = $absence;
+            }
+
+            foreach ($loadedShifts as $shift) {
+                $shiftsOut[] = $this->deleteShift($shift, $actor);
+            }
+
+            foreach ($loadedAbsences as $absence) {
                 $absencesOut[] = $this->deleteAbsence($absence, $actor);
             }
 
@@ -715,6 +727,21 @@ final class SchedulePlanService
                 'approval_status' => $absence->approval_status,
                 'vacation_day_id' => $absence->vacation_day_id,
                 'notes' => $absence->notes,
+            ]);
+        }
+    }
+
+    /**
+     * Las ausencias del borrador se pueden quitar de la planificación.
+     * Una ausencia ligada a vacaciones de RR. HH. no se borra desde el calendario:
+     * ese vínculo pertenece al proceso oficial y no debe desaparecer en un borrado masivo.
+     */
+    private function assertAbsenceDeletableFromDraft(WorkforceScheduleAbsence $absence): void
+    {
+        if ($absence->vacation_day_id) {
+            $day = $absence->starts_on?->format('d/m/Y') ?: 'la fecha indicada';
+            throw ValidationException::withMessages([
+                'absences' => 'La ausencia del '.$day.' está vinculada a vacaciones de RR. HH. No se ha eliminado ningún turno ni ninguna ausencia.',
             ]);
         }
     }

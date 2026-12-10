@@ -4,6 +4,7 @@ namespace Tests\Feature\Workforce;
 
 use App\Models\Company;
 use App\Models\Employee;
+use App\Models\EmployeeVacationDay;
 use App\Models\Role;
 use App\Models\Store;
 use App\Models\User;
@@ -486,6 +487,312 @@ class SchedulePlanningTest extends TestCase
 
         $this->assertSame(1, $draft->fresh()->absences()->where('employee_id', $other->id)->count());
         $this->assertSame(0, $draft->fresh()->shifts()->where('employee_id', $other->id)->count());
+    }
+
+    public function test_transfer_copies_absences_without_extra_confirmation(): void
+    {
+        $other = $this->makeDestinationEmployee('Nuria Destino');
+        $week = CarbonImmutable::parse('2026-11-02', 'Europe/Madrid');
+        $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+        $type = WorkforceAbsenceType::query()->where('code', 'weekly_rest')->firstOrFail();
+
+        $absence = app(SchedulePlanService::class)->createAbsence($draft, [
+            'employee_id' => $this->employee->id,
+            'absence_type_id' => $type->id,
+            'starts_on' => '2026-11-02',
+            'ends_on' => '2026-11-04',
+            'starts_at' => '09:00:00',
+            'ends_at' => '14:00:00',
+            'coverage_mode' => 'half',
+            'covered_minutes' => 300,
+            'notes' => 'Descanso de tres días',
+        ], $this->admin);
+
+        $payload = [
+            'plan_version_id' => $draft->id,
+            'from_employee_id' => $this->employee->id,
+            'to_employee_id' => $other->id,
+            'mode' => 'copy',
+        ];
+
+        $copy = $this->actingAs($this->admin)->postJson(route('workforce.schedules.transfer-employee-week'), $payload)
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $cloned = $draft->fresh()->absences()->where('employee_id', $other->id)->first();
+        $this->assertNotNull($cloned);
+        $this->assertNotSame($absence->id, $cloned->id);
+        $this->assertSame($type->id, $cloned->absence_type_id);
+        $this->assertSame('2026-11-02', $cloned->starts_on->toDateString());
+        $this->assertSame('2026-11-04', $cloned->ends_on->toDateString());
+        $this->assertSame('half', $cloned->coverage_mode);
+        $this->assertSame(300, $cloned->covered_minutes);
+        $this->assertSame('Descanso de tres días', $cloned->notes);
+        $this->assertNull($cloned->vacation_day_id);
+        $this->assertSame(1, $draft->fresh()->absences()->where('employee_id', $this->employee->id)->count());
+
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.undo-employee-week-transfer'), [
+            'plan_version_id' => $draft->id,
+            'undo' => $copy->json('undo'),
+        ])->assertOk();
+        $this->assertSame(0, $draft->fresh()->absences()->where('employee_id', $other->id)->count());
+        $this->assertSame(1, $draft->fresh()->absences()->where('employee_id', $this->employee->id)->count());
+    }
+
+    public function test_transfer_moves_mixed_split_shift_and_absence_and_can_be_undone(): void
+    {
+        $other = $this->makeDestinationEmployee('Luis Destino');
+        $week = CarbonImmutable::parse('2026-11-02', 'Europe/Madrid');
+        $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+        $type = WorkforceAbsenceType::query()->where('code', 'weekly_rest')->firstOrFail();
+
+        $split = app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $this->employee->id,
+            'slots' => [
+                ['starts_at' => '2026-11-02 09:00:00', 'ends_at' => '2026-11-02 13:00:00'],
+                ['starts_at' => '2026-11-02 16:00:00', 'ends_at' => '2026-11-02 20:00:00'],
+            ],
+        ], $this->admin);
+        $absence = app(SchedulePlanService::class)->createAbsence($draft, [
+            'employee_id' => $this->employee->id,
+            'absence_type_id' => $type->id,
+            'starts_on' => '2026-11-03',
+            'ends_on' => '2026-11-05',
+            'coverage_mode' => 'day',
+        ], $this->admin);
+        app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $other->id,
+            'slots' => [
+                ['starts_at' => '2026-11-06 10:00:00', 'ends_at' => '2026-11-06 14:00:00'],
+            ],
+        ], $this->admin);
+
+        $swap = $this->actingAs($this->admin)->postJson(route('workforce.schedules.transfer-employee-week'), [
+            'plan_version_id' => $draft->id,
+            'from_employee_id' => $this->employee->id,
+            'to_employee_id' => $other->id,
+            'mode' => 'swap',
+        ])->assertOk()->assertJsonPath('ok', true);
+
+        $movedSplit = $draft->fresh()->shifts()->whereKey($split->id)->with('slots')->first();
+        $this->assertSame($other->id, $movedSplit->employee_id);
+        $this->assertCount(2, $movedSplit->slots);
+        $this->assertSame($other->id, $absence->fresh()->employee_id);
+        $this->assertSame('2026-11-03', $absence->fresh()->starts_on->toDateString());
+        $this->assertSame('2026-11-05', $absence->fresh()->ends_on->toDateString());
+        $this->assertSame(1, $draft->fresh()->shifts()->where('employee_id', $this->employee->id)->count());
+
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.undo-employee-week-transfer'), [
+            'plan_version_id' => $draft->id,
+            'undo' => $swap->json('undo'),
+        ])->assertOk();
+        $this->assertSame($this->employee->id, $split->fresh()->employee_id);
+        $this->assertCount(2, $split->fresh()->slots);
+        $this->assertSame($this->employee->id, $absence->fresh()->employee_id);
+        $this->assertSame(1, $draft->fresh()->shifts()->where('employee_id', $other->id)->count());
+    }
+
+    public function test_transfer_rejects_official_absences_vacation_conflicts_and_other_stores(): void
+    {
+        $other = $this->makeDestinationEmployee('Olga Destino');
+        $week = CarbonImmutable::parse('2026-11-02', 'Europe/Madrid');
+        $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+        $type = WorkforceAbsenceType::query()->where('code', 'weekly_rest')->firstOrFail();
+
+        $shift = app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $this->employee->id,
+            'slots' => [
+                ['starts_at' => '2026-11-02 09:00:00', 'ends_at' => '2026-11-02 17:00:00'],
+            ],
+        ], $this->admin);
+        $official = app(SchedulePlanService::class)->createAbsence($draft, [
+            'employee_id' => $this->employee->id,
+            'absence_type_id' => $type->id,
+            'starts_on' => '2026-11-03',
+            'ends_on' => '2026-11-03',
+            'coverage_mode' => 'day',
+        ], $this->admin);
+        $vacation = EmployeeVacationDay::create([
+            'company_id' => $this->company->id,
+            'employee_id' => $this->employee->id,
+            'date' => '2026-11-03',
+        ]);
+        $official->vacation_day_id = $vacation->id;
+        $official->save();
+
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.transfer-employee-week'), [
+            'plan_version_id' => $draft->id,
+            'from_employee_id' => $this->employee->id,
+            'to_employee_id' => $other->id,
+            'mode' => 'swap',
+        ])->assertStatus(422)->assertJsonPath('ok', false);
+
+        $this->assertSame($this->employee->id, $shift->fresh()->employee_id);
+        $this->assertSame($this->employee->id, $official->fresh()->employee_id);
+        $this->assertSame($vacation->id, $official->fresh()->vacation_day_id);
+        $this->assertSame(0, $draft->fresh()->shifts()->where('employee_id', $other->id)->count());
+
+        $official->vacation_day_id = null;
+        $official->save();
+        EmployeeVacationDay::create([
+            'company_id' => $this->company->id,
+            'employee_id' => $other->id,
+            'date' => '2026-11-02',
+        ]);
+
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.transfer-employee-week'), [
+            'plan_version_id' => $draft->id,
+            'from_employee_id' => $this->employee->id,
+            'to_employee_id' => $other->id,
+            'mode' => 'copy',
+        ])->assertStatus(422)->assertJsonPath('ok', false);
+        $this->assertSame(0, $draft->fresh()->shifts()->where('employee_id', $other->id)->count());
+        $this->assertSame(0, $draft->fresh()->absences()->where('employee_id', $other->id)->count());
+
+        $draft->status = 'published';
+        $draft->save();
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.transfer-employee-week'), [
+            'plan_version_id' => $draft->id,
+            'from_employee_id' => $this->employee->id,
+            'to_employee_id' => $other->id,
+            'mode' => 'copy',
+        ])->assertStatus(422);
+        $this->assertSame($this->employee->id, $shift->fresh()->employee_id);
+
+        $otherStore = Store::create(['company_id' => $this->company->id, 'name' => 'Ajena', 'slug' => 'ajena']);
+        $outsider = $this->makeUser($this->managerRole->id, $otherStore->id);
+        $outsider->stores()->attach($otherStore->id);
+        $draft->status = 'draft';
+        $draft->save();
+        $this->actingAs($outsider)->postJson(route('workforce.schedules.transfer-employee-week'), [
+            'plan_version_id' => $draft->id,
+            'from_employee_id' => $this->employee->id,
+            'to_employee_id' => $other->id,
+            'mode' => 'swap',
+        ])->assertForbidden();
+        $this->assertSame($this->employee->id, $official->fresh()->employee_id);
+    }
+
+    public function test_delete_batch_removes_shifts_absences_and_mixed_selection_with_undo(): void
+    {
+        $week = CarbonImmutable::parse('2026-11-02', 'Europe/Madrid');
+        $draft = app(SchedulePlanService::class)->getOrCreateDraft($this->store, $week, $this->admin)['draft'];
+        $type = WorkforceAbsenceType::query()->where('code', 'weekly_rest')->firstOrFail();
+
+        $keptShift = app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $this->employee->id,
+            'slots' => [
+                ['starts_at' => '2026-11-06 09:00:00', 'ends_at' => '2026-11-06 17:00:00'],
+            ],
+        ], $this->admin);
+        $shift = app(SchedulePlanService::class)->createShift($draft, [
+            'employee_id' => $this->employee->id,
+            'slots' => [
+                ['starts_at' => '2026-11-02 09:00:00', 'ends_at' => '2026-11-02 13:00:00'],
+                ['starts_at' => '2026-11-02 16:00:00', 'ends_at' => '2026-11-02 20:00:00'],
+            ],
+        ], $this->admin);
+        $absence = app(SchedulePlanService::class)->createAbsence($draft, [
+            'employee_id' => $this->employee->id,
+            'absence_type_id' => $type->id,
+            'starts_on' => '2026-11-03',
+            'ends_on' => '2026-11-05',
+            'coverage_mode' => 'day',
+        ], $this->admin);
+
+        $onlyShift = $this->actingAs($this->admin)->postJson(route('workforce.schedules.delete-batch'), [
+            'plan_version_id' => $draft->id,
+            'shift_ids' => [$shift->id],
+            'absence_ids' => [],
+        ])->assertOk();
+        $this->assertNull(WorkforceScheduleShift::query()->find($shift->id));
+        $this->assertNotNull($absence->fresh());
+        $this->assertNotNull($keptShift->fresh());
+
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.restore-deleted-batch'), [
+            'plan_version_id' => $draft->id,
+            'shifts' => $onlyShift->json('shifts'),
+            'absences' => [],
+        ])->assertOk();
+        $restoredShift = WorkforceScheduleShift::query()->with('slots')->find($shift->id);
+        $this->assertNotNull($restoredShift);
+        $this->assertCount(2, $restoredShift->slots);
+
+        $onlyAbsence = $this->actingAs($this->admin)->postJson(route('workforce.schedules.delete-batch'), [
+            'plan_version_id' => $draft->id,
+            'shift_ids' => [],
+            'absence_ids' => [$absence->id],
+        ])->assertOk();
+        $this->assertNull(WorkforceScheduleAbsence::query()->find($absence->id));
+        $this->assertNotNull(WorkforceScheduleShift::query()->find($shift->id));
+
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.restore-deleted-batch'), [
+            'plan_version_id' => $draft->id,
+            'shifts' => [],
+            'absences' => $onlyAbsence->json('absences'),
+        ])->assertOk();
+        $restoredAbsence = WorkforceScheduleAbsence::query()->find($absence->id);
+        $this->assertNotNull($restoredAbsence);
+        $this->assertSame('2026-11-03', $restoredAbsence->starts_on->toDateString());
+        $this->assertSame('2026-11-05', $restoredAbsence->ends_on->toDateString());
+
+        $mixed = $this->actingAs($this->admin)->postJson(route('workforce.schedules.delete-batch'), [
+            'plan_version_id' => $draft->id,
+            'shift_ids' => [$shift->id],
+            'absence_ids' => [$absence->id],
+        ])->assertOk();
+        $this->assertNull(WorkforceScheduleShift::query()->find($shift->id));
+        $this->assertNull(WorkforceScheduleAbsence::query()->find($absence->id));
+        $this->assertNotNull($keptShift->fresh());
+
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.restore-deleted-batch'), [
+            'plan_version_id' => $draft->id,
+            'shifts' => $mixed->json('shifts'),
+            'absences' => $mixed->json('absences'),
+        ])->assertOk();
+        $this->assertNotNull(WorkforceScheduleShift::query()->find($shift->id));
+        $this->assertNotNull(WorkforceScheduleAbsence::query()->find($absence->id));
+
+        $vacation = EmployeeVacationDay::create([
+            'company_id' => $this->company->id,
+            'employee_id' => $this->employee->id,
+            'date' => '2026-11-03',
+        ]);
+        $absence->vacation_day_id = $vacation->id;
+        $absence->save();
+
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.delete-batch'), [
+            'plan_version_id' => $draft->id,
+            'shift_ids' => [$shift->id],
+            'absence_ids' => [$absence->id],
+        ])->assertStatus(422);
+        $this->assertNotNull($shift->fresh());
+        $this->assertNotNull($absence->fresh());
+        $this->assertSame($vacation->id, $absence->fresh()->vacation_day_id);
+
+        $draft->status = 'published';
+        $draft->save();
+        $this->actingAs($this->admin)->postJson(route('workforce.schedules.delete-batch'), [
+            'plan_version_id' => $draft->id,
+            'shift_ids' => [$shift->id],
+            'absence_ids' => [$absence->id],
+        ])->assertStatus(422);
+        $this->assertNotNull($shift->fresh());
+
+        $draft->status = 'draft';
+        $draft->save();
+        $absence->vacation_day_id = null;
+        $absence->save();
+        $otherStore = Store::create(['company_id' => $this->company->id, 'name' => 'Ajena Borrado', 'slug' => 'ajena-borrado']);
+        $outsider = $this->makeUser($this->managerRole->id, $otherStore->id);
+        $outsider->stores()->attach($otherStore->id);
+        $this->actingAs($outsider)->postJson(route('workforce.schedules.delete-batch'), [
+            'plan_version_id' => $draft->id,
+            'shift_ids' => [$shift->id],
+            'absence_ids' => [$absence->id],
+        ])->assertForbidden();
+        $this->assertNotNull($shift->fresh());
+        $this->assertNotNull($absence->fresh());
     }
 
     public function test_paste_block_applies_to_multiple_cells_and_skips_conflicts(): void
@@ -1098,6 +1405,19 @@ class SchedulePlanningTest extends TestCase
         $this->assertSame(1, $newDraft->shifts()->count());
         $this->assertSame(1, $newDraft->absences()->count());
         $this->assertSame(1, WorkforceScheduleAbsence::query()->where('plan_version_id', $newDraft->id)->count());
+    }
+
+    private function makeDestinationEmployee(string $name): Employee
+    {
+        $other = Employee::create([
+            'company_id' => $this->company->id,
+            'full_name' => $name,
+            'hours' => 40,
+            'start_date' => now()->toDateString(),
+        ]);
+        $other->stores()->attach($this->store->id);
+
+        return $other;
     }
 
     private function makeUser(int $roleId, ?int $storeId = null): User

@@ -562,7 +562,6 @@
             <div id="row-transfer-replace" class="hidden rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs font-semibold text-amber-900 dark:text-amber-100"></div>
             <div id="row-transfer-warnings" class="hidden rounded-xl bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 space-y-1"></div>
             <div id="row-transfer-conflicts" class="hidden rounded-xl bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 space-y-1"></div>
-            <p class="text-[11px] text-slate-500 dark:text-slate-400">Las ausencias no se copian ni se intercambian. Solo se transfieren turnos del borrador.</p>
             <div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
                 <button type="button" id="row-transfer-cancel" class="rounded-xl border border-slate-200 dark:border-slate-600 px-3 py-2 text-sm font-semibold">Cancelar</button>
                 <button type="button" id="row-transfer-swap" class="rounded-xl border border-brand-300 dark:border-brand-700 bg-brand-50 dark:bg-brand-900/30 px-3 py-2 text-sm font-semibold text-brand-800 dark:text-brand-200">Intercambiar horarios</button>
@@ -684,7 +683,7 @@
   }
 </style>
 <script src="{{ asset('workforce/js/schedule-keyboard-core.js') }}?v=1"></script>
-<script src="{{ asset('workforce/js/schedule-editor.js') }}?v=25" defer></script>
+<script src="{{ asset('workforce/js/schedule-editor.js') }}?v=27" defer></script>
 @endif
 <script>
 (function () {

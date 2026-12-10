@@ -1672,9 +1672,22 @@
 
     copyBtn.disabled = !(shiftBlocks.length || absenceBlocks.length);
     pasteBtn.disabled = !clipboardHasContent();
-    deleteShiftBtn.disabled = !shiftBlocks.length;
+    const deleteShiftLabel = deleteShiftBtn?.querySelector('span:last-child');
+    if (shiftBlocks.length && absenceBlocks.length) {
+      deleteShiftBtn.disabled = false;
+      if (deleteShiftLabel) deleteShiftLabel.textContent = 'Eliminar selección';
+    } else if (shiftBlocks.length) {
+      deleteShiftBtn.disabled = false;
+      if (deleteShiftLabel) deleteShiftLabel.textContent = shiftBlocks.length > 1 ? 'Eliminar turnos' : 'Eliminar turno';
+    } else if (absenceBlocks.length) {
+      deleteShiftBtn.disabled = false;
+      if (deleteShiftLabel) deleteShiftLabel.textContent = absenceBlocks.length > 1 ? 'Eliminar ausencias' : 'Eliminar ausencia';
+    } else {
+      deleteShiftBtn.disabled = true;
+      if (deleteShiftLabel) deleteShiftLabel.textContent = 'Eliminar turno';
+    }
 
-    if (absenceBlocks.length) {
+    if (absenceBlocks.length && shiftBlocks.length) {
       deleteAbsBtn.classList.remove('hidden');
       deleteAbsBtn.classList.add('flex');
       deleteAbsBtn.disabled = false;
@@ -1715,7 +1728,7 @@
         return;
       }
       if (action === 'delete-shifts') {
-        await deleteSelectedShifts();
+        await deleteSelectedPlanningItems();
         return;
       }
       if (action === 'delete-absences') {
@@ -2470,14 +2483,26 @@
     }
   }
 
+  function selectionDeleteMessage(shiftCount, absenceCount) {
+    const parts = [];
+    if (shiftCount === 1) parts.push('1 turno');
+    else if (shiftCount > 1) parts.push(shiftCount + ' turnos');
+    if (absenceCount === 1) parts.push('1 ausencia');
+    else if (absenceCount > 1) parts.push(absenceCount + ' ausencias');
+    return '¿Eliminar ' + parts.join(' y ') + ' del borrador?';
+  }
+
+  async function deleteSelectedPlanningItems() {
+    const shiftIds = uniqueShiftBlocksInSelection().map((b) => b.dataset.shiftId).filter(Boolean);
+    const absenceIds = uniqueAbsenceBlocksInSelection().map((b) => b.dataset.absenceId).filter(Boolean);
+    if (!shiftIds.length && !absenceIds.length) return;
+    await deleteDraftItemsBatch(shiftIds, absenceIds, {
+      confirmMsg: selectionDeleteMessage(shiftIds.length, absenceIds.length),
+    });
+  }
+
   async function deleteSelectedShifts() {
-    const blocks = uniqueShiftBlocksInSelection();
-    if (!blocks.length) return;
-    const ids = blocks.map((b) => b.dataset.shiftId);
-    const msg = ids.length === 1
-      ? '¿Eliminar 1 turno del borrador?'
-      : ('¿Eliminar ' + ids.length + ' turnos del borrador? Las ausencias no se eliminan.');
-    await deleteShiftsByIds(ids, { confirmMsg: msg });
+    await deleteSelectedPlanningItems();
   }
 
   async function deleteSelectedAbsences() {
@@ -2654,7 +2679,7 @@
     if (key === 'delete' || key === 'backspace') {
       if (!canDelete) return;
       e.preventDefault();
-      deleteSelectedShifts();
+      deleteSelectedPlanningItems();
       return;
     }
     if (meta && key === 'z' && !e.shiftKey) {
@@ -2787,9 +2812,17 @@
   function fillTransferModal(fromId, toId, preview) {
     const from = rowStats(fromId);
     const to = rowStats(toId);
-    pendingTransfer = { fromId: Number(fromId), toId: Number(toId) };
+    const sourceShifts = Number(preview?.source_shifts ?? from.shifts ?? 0);
+    const targetShifts = Number(preview?.target_shifts ?? to.shifts ?? 0);
+    const sourceAbs = Number(preview?.source_absences ?? from.absences ?? 0);
+    const targetAbs = Number(preview?.target_absences ?? to.absences ?? 0);
+    pendingTransfer = {
+      fromId: Number(fromId),
+      toId: Number(toId),
+    };
     if (transferSummary) {
-      transferSummary.textContent = 'De «' + from.name + '» (' + from.shifts + ' turnos) a «' + to.name + '» (' + to.shifts + ' turnos).';
+      transferSummary.textContent = 'De «' + from.name + '» (' + sourceShifts + ' turnos, ' + sourceAbs + ' ausencias) a «'
+        + to.name + '» (' + targetShifts + ' turnos, ' + targetAbs + ' ausencias).';
     }
 
     const replaceCount = Number(preview?.replace_target_shifts ?? to.shifts ?? 0);
@@ -2798,7 +2831,7 @@
         transferReplace.textContent = 'Copiar horarios sustituirá '
           + replaceCount + ' turno' + (replaceCount === 1 ? '' : 's')
           + ' existente' + (replaceCount === 1 ? '' : 's')
-          + ' de «' + to.name + '». Las ausencias no se modifican.';
+          + ' de «' + to.name + '». Las ausencias del destino se quedan en su sitio.';
         transferReplace.classList.remove('hidden');
       } else {
         transferReplace.textContent = '';
@@ -2807,12 +2840,6 @@
     }
 
     const warnings = Array.isArray(preview?.warnings) ? preview.warnings.slice() : [];
-    if (from.absences > 0) {
-      warnings.unshift('Ausencias de origen excluidas: ' + from.absences + '.');
-    }
-    if (to.absences > 0) {
-      warnings.push('Ausencias de destino se conservan: ' + to.absences + '.');
-    }
     // Evitar duplicar el aviso de sustitución (ya está en el banner dedicado).
     const filteredWarnings = warnings.filter((w) => !String(w).includes('sustituirán'));
     if (transferWarnings) {
@@ -2857,6 +2884,7 @@
 
   async function openTransferModal(fromId, toId) {
     if (!transferWeekUrl || !transferModal) return;
+    pendingTransfer = null;
     if (String(fromId) === String(toId)) return;
     const res = await fetch(transferWeekUrl, {
       method: 'POST',
@@ -2917,17 +2945,6 @@
 
   async function confirmTransfer(mode) {
     if (!pendingTransfer || !transferWeekUrl) return;
-    if (mode === 'copy') {
-      const replaceCount = Number(transferReplace && !transferReplace.classList.contains('hidden')
-        ? (transferReplace.textContent.match(/(\d+)/) || [])[1]
-        : 0);
-      // Confirmación extra solo si hay sustitución (el banner ya avisa).
-      if (replaceCount > 0 && !confirm(
-        'Vas a sustituir ' + replaceCount + ' turno(s) del empleado destino. ¿Continuar con la copia?'
-      )) {
-        return;
-      }
-    }
     const res = await fetch(transferWeekUrl, {
       method: 'POST',
       headers: jsonHeaders(),

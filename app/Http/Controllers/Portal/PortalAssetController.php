@@ -71,7 +71,8 @@ class PortalAssetController extends Controller
 
         return response()->file($path, array_merge([
             'Content-Type' => $type,
-            'Cache-Control' => 'no-cache',
+            // iOS y Android descartan el icono de instalación si no pueden guardarlo.
+            'Cache-Control' => str_starts_with($type, 'image/') ? 'public, max-age=86400' : 'no-cache',
         ], $headers));
     }
 }

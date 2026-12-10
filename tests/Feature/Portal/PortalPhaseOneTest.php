@@ -1080,6 +1080,121 @@ class PortalPhaseOneTest extends TestCase
         $this->assertSame('portrait', $manifest['orientation']);
     }
 
+    public function test_install_icons_are_the_opaque_workforce_logo_and_stay_separate(): void
+    {
+        $this->get(route('portal.login'))
+            ->assertOk()
+            ->assertSee('<link rel="manifest" href="/mi/manifest.webmanifest">', false)
+            ->assertSee('<link rel="apple-touch-icon" href="/mi/apple-touch-icon.png" sizes="180x180">', false);
+
+        foreach ([
+            'resources/views/portal/layout.blade.php',
+            'resources/views/portal/guest.blade.php',
+            'public/portal-assets/offline.html',
+        ] as $view) {
+            $html = file_get_contents(base_path($view));
+            $this->assertStringContainsString('href="/mi/manifest.webmanifest"', $html);
+            $this->assertStringContainsString('href="/mi/apple-touch-icon.png"', $html);
+        }
+
+        $served = $this->get('/mi/manifest.webmanifest')->assertOk();
+        $served->assertHeader('Content-Type', 'application/manifest+json');
+        $this->assertSame(
+            public_path('portal-assets/manifest.webmanifest'),
+            $served->baseResponse->getFile()->getPathname()
+        );
+        $manifest = json_decode(file_get_contents(public_path('portal-assets/manifest.webmanifest')), true);
+        $this->assertSame('Fintrax Workforce', $manifest['name']);
+        $this->assertSame('Workforce', $manifest['short_name']);
+        $this->assertSame('/mi/horarios', $manifest['start_url']);
+        $this->assertSame('/mi/', $manifest['scope']);
+        $this->assertSame('standalone', $manifest['display']);
+        $this->assertSame([
+            ['/mi/apple-touch-icon.png', '180x180', 'any'],
+            ['/mi/icons/icon-192.png', '192x192', 'any'],
+            ['/mi/icons/icon-512.png', '512x512', 'any'],
+            ['/mi/icons/icon-maskable-512.png', '512x512', 'maskable'],
+        ], array_map(
+            fn (array $icon) => [$icon['src'], $icon['sizes'], $icon['purpose']],
+            $manifest['icons']
+        ));
+        foreach ($manifest['icons'] as $icon) {
+            $this->assertSame('image/png', $icon['type']);
+            $this->assertStringStartsWith('/mi/', $icon['src']);
+        }
+
+        $files = [
+            '/mi/apple-touch-icon.png' => ['apple-touch-icon.png', 180, 180],
+            '/mi/icons/icon-192.png' => ['icons/icon-192.png', 192, 192],
+            '/mi/icons/icon-512.png' => ['icons/icon-512.png', 512, 512],
+            '/mi/icons/icon-maskable-512.png' => ['icons/icon-maskable-512.png', 512, 512],
+        ];
+        foreach ($files as $url => [$relative, $width, $height]) {
+            $response = $this->get($url)->assertOk();
+            $response->assertHeader('Content-Type', 'image/png');
+            $response->assertHeader('Cache-Control', 'max-age=86400, public');
+            $path = public_path('portal-assets/'.$relative);
+            $this->assertSame($path, $response->baseResponse->getFile()->getPathname());
+            $this->assertSame([$width, $height, 2], $this->pngHeader($path));
+        }
+
+        $portalRgb = $this->pngPixel('portal-assets/icons/icon-192.png', 96, 96);
+        $faviconRgb = $this->pngPixel('portal-assets/icons/favicon-32.png', 16, 16);
+        $this->assertLessThan(40, $portalRgb['red']);
+        $this->assertLessThan(40, $faviconRgb['red']);
+        $this->assertGreaterThan(60, $portalRgb['blue']);
+        $this->assertGreaterThan(60, $faviconRgb['blue']);
+        $corner = $this->pngPixel('portal-assets/icons/icon-512.png', 0, 0);
+        $this->assertSame([255, 255, 255], [$corner['red'], $corner['green'], $corner['blue']]);
+
+        $this->assertNotSame(md5_file(public_path('apple-touch-icon.png')), md5_file(public_path('portal-assets/apple-touch-icon.png')));
+        $this->assertNotSame(md5_file(public_path('workforce/apple-touch-icon.png')), md5_file(public_path('portal-assets/apple-touch-icon.png')));
+        $this->assertNotSame(md5_file(public_path('icons/icon-192.png')), md5_file(public_path('portal-assets/icons/icon-192.png')));
+        $this->assertNotSame(md5_file(public_path('workforce/icons/icon-192.png')), md5_file(public_path('portal-assets/icons/icon-192.png')));
+
+        $terminal = json_decode(file_get_contents(public_path('workforce/manifest.webmanifest')), true);
+        $backoffice = json_decode(file_get_contents(public_path('manifest.webmanifest')), true);
+        $this->assertSame('/workforce/', $terminal['scope']);
+        $this->assertStringStartsWith('/workforce/', $terminal['icons'][0]['src']);
+        $this->assertSame('/', $backoffice['scope']);
+        $this->assertStringStartsWith('/icons/', $backoffice['icons'][0]['src']);
+
+        $worker = file_get_contents(public_path('portal-assets/sw.js'));
+        $this->assertStringContainsString("const CACHE = 'fintrax-portal-shell-v29';", $worker);
+        $this->assertStringContainsString("'/mi/apple-touch-icon.png'", $worker);
+        $this->assertStringContainsString("'/mi/icons/icon-192.png'", $worker);
+        $this->assertStringContainsString("'/mi/icons/icon-512.png'", $worker);
+    }
+
+    /**
+     * @return array{0: int, 1: int, 2: int}
+     */
+    private function pngHeader(string $path): array
+    {
+        $handle = fopen($path, 'rb');
+        $this->assertSame("\x89PNG\r\n\x1a\n", fread($handle, 8));
+        fread($handle, 8);
+        $ihdr = fread($handle, 13);
+        fclose($handle);
+
+        return [
+            unpack('N', substr($ihdr, 0, 4))[1],
+            unpack('N', substr($ihdr, 4, 4))[1],
+            ord($ihdr[9]),
+        ];
+    }
+
+    /**
+     * @return array{red: int, green: int, blue: int}
+     */
+    private function pngPixel(string $relative, int $x, int $y): array
+    {
+        $image = imagecreatefrompng(public_path($relative));
+        $color = imagecolorsforindex($image, imagecolorat($image, $x, $y));
+
+        return ['red' => $color['red'], 'green' => $color['green'], 'blue' => $color['blue']];
+    }
+
     private function signedPath(string $url): string
     {
         return $url;

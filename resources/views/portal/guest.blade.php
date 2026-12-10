@@ -10,7 +10,7 @@
     <link rel="manifest" href="/mi/manifest.webmanifest" crossorigin="use-credentials">
     <link rel="icon" type="image/png" sizes="32x32" href="/mi/icons/favicon-32.png">
     <link rel="icon" type="image/png" sizes="192x192" href="/mi/icons/icon-192.png">
-    <link rel="apple-touch-icon" href="/mi/apple-touch-icon.png" sizes="180x180">
+    <link rel="apple-touch-icon" href="/mi/icons/apple-touch-icon.png" sizes="180x180">
     <script>
         (function(){const s=localStorage.getItem('theme')||'system';const d=window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.classList.toggle('dark',s==='dark'||(s==='system'&&d));})();
     </script>

@@ -352,7 +352,7 @@ class PortalProfileTest extends TestCase
         $this->assertStringContainsString('.tags li', $css);
         $this->assertStringContainsString('text-align: left', $css);
         $this->assertStringContainsString('overflow-wrap: anywhere', $css);
-        $this->assertStringContainsString("const CACHE = 'fintrax-portal-shell-v29';", file_get_contents(public_path('portal-assets/sw.js')));
+        $this->assertStringContainsString("const CACHE = 'fintrax-portal-shell-v30';", file_get_contents(public_path('portal-assets/sw.js')));
         $this->assertStringContainsString('calc(128px + env(safe-area-inset-bottom))', $css);
     }
 

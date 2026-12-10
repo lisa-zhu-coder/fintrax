@@ -1,5 +1,5 @@
 /* Shell estático del portal. No cachea HTML de horarios, horas, perfil ni respuestas de la API. */
-const CACHE = 'fintrax-portal-shell-v29';
+const CACHE = 'fintrax-portal-shell-v30';
 const SHELL = [
   '/mi/offline.html',
   '/mi/css/portal.css',
@@ -7,6 +7,7 @@ const SHELL = [
   '/mi/icons/icon-192.png',
   '/mi/icons/icon-512.png',
   '/mi/icons/icon-maskable-512.png',
+  '/mi/icons/apple-touch-icon.png',
   '/mi/apple-touch-icon.png',
 ];
 

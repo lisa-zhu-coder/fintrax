@@ -268,7 +268,7 @@ class PortalChangeTest extends TestCase
     public function test_service_worker_does_not_cache_requests(): void
     {
         $worker = file_get_contents(public_path('portal-assets/sw.js'));
-        $this->assertStringContainsString("const CACHE = 'fintrax-portal-shell-v29';", $worker);
+        $this->assertStringContainsString("const CACHE = 'fintrax-portal-shell-v30';", $worker);
         $this->assertStringContainsString('/mi/perfil/solicitudes', $worker);
         $this->assertStringContainsString('/mi/perfil/aprobaciones', $worker);
         $this->assertStringContainsString("method !== 'GET'", $worker);

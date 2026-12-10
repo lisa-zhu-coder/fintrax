@@ -565,6 +565,7 @@ Route::prefix('mi')->group(function () {
     Route::get('/icons/icon-512.png', [\App\Http\Controllers\Portal\PortalAssetController::class, 'icon512Png'])->name('portal.asset.icon512.png');
     Route::get('/icons/icon-maskable-512.png', [\App\Http\Controllers\Portal\PortalAssetController::class, 'iconMaskable512'])->name('portal.asset.icon.maskable');
     Route::get('/icons/favicon-32.png', [\App\Http\Controllers\Portal\PortalAssetController::class, 'favicon32'])->name('portal.asset.favicon');
+    Route::get('/icons/apple-touch-icon.png', [\App\Http\Controllers\Portal\PortalAssetController::class, 'appleTouch'])->name('portal.asset.apple.icons');
     Route::get('/apple-touch-icon.png', [\App\Http\Controllers\Portal\PortalAssetController::class, 'appleTouch'])->name('portal.asset.apple');
 });
 

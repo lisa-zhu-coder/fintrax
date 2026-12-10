@@ -1084,7 +1084,7 @@ class PortalPhaseOneTest extends TestCase
     {
         $login = $this->get(route('portal.login'))->assertOk();
         $login->assertSee('<link rel="manifest" href="/mi/manifest.webmanifest" crossorigin="use-credentials">', false);
-        $login->assertSee('<link rel="apple-touch-icon" href="/mi/apple-touch-icon.png" sizes="180x180">', false);
+        $login->assertSee('<link rel="apple-touch-icon" href="/mi/icons/apple-touch-icon.png" sizes="180x180">', false);
         $this->assertSame(1, substr_count($login->getContent(), 'rel="manifest"'));
 
         foreach ([
@@ -1095,7 +1095,8 @@ class PortalPhaseOneTest extends TestCase
             $html = file_get_contents(base_path($view));
             $this->assertSame(1, substr_count($html, 'rel="manifest"'));
             $this->assertStringContainsString('href="/mi/manifest.webmanifest" crossorigin="use-credentials"', $html);
-            $this->assertStringContainsString('href="/mi/apple-touch-icon.png"', $html);
+            $this->assertStringContainsString('href="/mi/icons/apple-touch-icon.png"', $html);
+            $this->assertSame(1, substr_count($html, 'rel="apple-touch-icon"'));
         }
 
         $terminalHtml = file_get_contents(base_path('resources/views/workforce/terminal.blade.php'));
@@ -1118,7 +1119,7 @@ class PortalPhaseOneTest extends TestCase
         $this->assertSame('/mi/', $manifest['scope']);
         $this->assertSame('standalone', $manifest['display']);
         $this->assertSame([
-            ['/mi/apple-touch-icon.png', '180x180', 'any'],
+            ['/mi/icons/apple-touch-icon.png', '180x180', 'any'],
             ['/mi/icons/icon-192.png', '192x192', 'any'],
             ['/mi/icons/icon-512.png', '512x512', 'any'],
             ['/mi/icons/icon-maskable-512.png', '512x512', 'maskable'],
@@ -1132,6 +1133,7 @@ class PortalPhaseOneTest extends TestCase
         }
 
         $files = [
+            '/mi/icons/apple-touch-icon.png' => ['apple-touch-icon.png', 180, 180],
             '/mi/apple-touch-icon.png' => ['apple-touch-icon.png', 180, 180],
             '/mi/icons/icon-192.png' => ['icons/icon-192.png', 192, 192],
             '/mi/icons/icon-512.png' => ['icons/icon-512.png', 512, 512],
@@ -1168,7 +1170,8 @@ class PortalPhaseOneTest extends TestCase
         $this->assertStringStartsWith('/icons/', $backoffice['icons'][0]['src']);
 
         $worker = file_get_contents(public_path('portal-assets/sw.js'));
-        $this->assertStringContainsString("const CACHE = 'fintrax-portal-shell-v29';", $worker);
+        $this->assertStringContainsString("const CACHE = 'fintrax-portal-shell-v30';", $worker);
+        $this->assertStringContainsString("'/mi/icons/apple-touch-icon.png'", $worker);
         $this->assertStringContainsString("'/mi/apple-touch-icon.png'", $worker);
         $this->assertStringContainsString("'/mi/icons/icon-192.png'", $worker);
         $this->assertStringContainsString("'/mi/icons/icon-512.png'", $worker);

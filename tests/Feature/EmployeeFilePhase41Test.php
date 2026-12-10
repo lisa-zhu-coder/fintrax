@@ -320,6 +320,93 @@ class EmployeeFilePhase41Test extends TestCase
         $this->asAdmin()->get(route('employees.edit', $foreign))->assertNotFound();
     }
 
+    public function test_employee_form_links_one_file_per_company_to_the_same_account(): void
+    {
+        $foreign = Employee::withoutGlobalScopes()->create([
+            'company_id' => $this->otherCompany->id,
+            'full_name' => 'Admin En Otra',
+            'position' => 'Dependienta',
+            'hours' => 20,
+            'start_date' => '2025-01-01',
+            'user_id' => $this->admin->id,
+        ]);
+        $employee = Employee::create([
+            'company_id' => $this->company->id,
+            'full_name' => 'Admin Aqui',
+            'dni' => '55555555K',
+            'position' => 'Dependienta',
+            'job_position_id' => $this->job->id,
+            'hours' => 20,
+            'start_date' => '2025-01-01',
+        ]);
+        $employee->stores()->attach($this->store->id);
+
+        $this->asAdmin()->put(route('employees.update', $employee), $this->employeePayload($employee, [
+            'user_id' => $this->admin->id,
+        ]))->assertRedirect(route('employees.show', $employee))
+            ->assertSessionHasNoErrors();
+        $this->assertSame($this->admin->id, (int) $employee->fresh()->user_id);
+        $this->assertSame($this->admin->id, (int) $foreign->fresh()->user_id);
+
+        $archived = Employee::create([
+            'company_id' => $this->company->id,
+            'full_name' => 'Archivada Aqui',
+            'dni' => '66666666Q',
+            'position' => 'Dependienta',
+            'job_position_id' => $this->job->id,
+            'hours' => 20,
+            'start_date' => '2024-01-01',
+        ]);
+        $archived->stores()->attach($this->store->id);
+        $archived->delete();
+
+        $this->asAdmin()->from(route('employees.edit', $employee))
+            ->put(route('employees.update', $employee), $this->employeePayload($employee, [
+                'user_id' => $this->admin->id,
+                'phone' => '600000001',
+            ]))->assertSessionHasNoErrors();
+
+        $third = Employee::create([
+            'company_id' => $this->company->id,
+            'full_name' => 'Tercera Aqui',
+            'dni' => '77777777B',
+            'position' => 'Dependienta',
+            'job_position_id' => $this->job->id,
+            'hours' => 20,
+            'start_date' => '2025-01-01',
+        ]);
+        $third->stores()->attach($this->store->id);
+
+        $this->asAdmin()->from(route('employees.edit', $third))
+            ->put(route('employees.update', $third), $this->employeePayload($third, [
+                'user_id' => $this->admin->id,
+            ]))->assertRedirect(route('employees.edit', $third))
+            ->assertSessionHasErrors(['user_id' => 'Esa cuenta ya está vinculada a otra ficha de esta empresa.']);
+        $this->assertNull($third->fresh()->user_id);
+
+        $employee->forceFill(['user_id' => null])->save();
+        Employee::withTrashed()->whereKey($archived->id)->update(['user_id' => $this->admin->id]);
+
+        $this->asAdmin()->from(route('employees.edit', $third))
+            ->put(route('employees.update', $third), $this->employeePayload($third, [
+                'user_id' => $this->admin->id,
+            ]))->assertSessionHasErrors('user_id');
+        $this->assertNull($third->fresh()->user_id);
+
+        $this->asAdmin()->post(route('employees.store'), [
+            'first_name' => 'nueva',
+            'last_name' => 'repetida',
+            'dni' => '88888888Y',
+            'job_position_id' => $this->job->id,
+            'hours' => 20,
+            'start_date' => '2026-01-15',
+            'store_ids' => [$this->store->id],
+            'user_id' => $this->admin->id,
+        ])->assertOk()->assertSee('Esa cuenta ya está vinculada a otra ficha de esta empresa.');
+        $this->assertNull(Employee::where('dni', '88888888Y')->first());
+        $this->assertSame(1, User::query()->count());
+    }
+
     private function employeePayload(Employee $employee, array $overrides = []): array
     {
         return array_merge([

@@ -365,14 +365,20 @@ class PortalAccessService
         if ($employee->user_id) {
             $linked = $this->existingAccount($employee);
 
-            if ($this->userIsTakenByAnotherEmployee($linked->id, $employee->id)) {
+            if ($this->userIsTakenByAnotherEmployee($linked->id, $employee)) {
                 throw ValidationException::withMessages([
-                    'portal' => 'Ese usuario ya está vinculado a otra ficha. No se ha modificado el vínculo.',
+                    'portal' => 'Ese usuario ya está vinculado a otra ficha de esta empresa. No se ha modificado el vínculo.',
                 ]);
             }
 
             if (! $linked->isPortalEmployee() || $linked->portalAccessIsActive()) {
                 return $linked;
+            }
+
+            if ($this->userHasEmployeeInAnotherCompany($linked->id, $employee)) {
+                throw ValidationException::withMessages([
+                    'portal' => 'Esta cuenta tiene fichas en varias empresas. Workforce Móvil todavía no permite elegir ficha. No se ha enviado la invitación ni se ha modificado la cuenta.',
+                ]);
             }
 
             $linked->email = $email;
@@ -401,9 +407,9 @@ class PortalAccessService
             ));
         }
 
-        if ($this->userIsTakenByAnotherEmployee($user->id, $employee->id)) {
+        if ($this->userIsTakenByAnotherEmployee($user->id, $employee)) {
             throw ValidationException::withMessages([
-                'portal' => 'Ese usuario ya está vinculado a otra ficha. No se ha modificado el vínculo.',
+                'portal' => 'Ese usuario ya está vinculado a otra ficha de esta empresa. No se ha modificado el vínculo.',
             ]);
         }
 
@@ -575,11 +581,25 @@ class PortalAccessService
         return $linked;
     }
 
-    private function userIsTakenByAnotherEmployee(int $userId, int $employeeId): bool
+    /**
+     * Otra ficha de la misma empresa con esta cuenta, también archivada.
+     * Una ficha de otra empresa no ocupa la cuenta.
+     */
+    private function userIsTakenByAnotherEmployee(int $userId, Employee $employee): bool
     {
         return DB::table('employees')
             ->where('user_id', $userId)
-            ->where('id', '!=', $employeeId)
+            ->where('id', '!=', $employee->id)
+            ->where('company_id', $employee->company_id)
+            ->exists();
+    }
+
+    private function userHasEmployeeInAnotherCompany(int $userId, Employee $employee): bool
+    {
+        return DB::table('employees')
+            ->where('user_id', $userId)
+            ->where('id', '!=', $employee->id)
+            ->where('company_id', '!=', $employee->company_id)
             ->exists();
     }
 

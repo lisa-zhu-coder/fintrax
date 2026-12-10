@@ -273,7 +273,7 @@ class OvertimeController extends Controller
             return $this->storesForCurrentUser();
         }
         // view_own: solo tiendas donde el usuario tiene su ficha de empleado
-        $employee = $user->employee;
+        $employee = $user->employeeForCompany();
         if (!$employee) {
             return collect();
         }
@@ -292,8 +292,8 @@ class OvertimeController extends Controller
         }
         $canViewOwn = $user->hasPermission('hr.overtime.view_own');
         if ($canViewOwn) {
-            $employee = $user->employee;
-            if (!$employee) abort(403, 'No tienes ficha de empleado.');
+            $employee = $user->employeeForCompany();
+            if (!$employee) abort(403, 'No tienes ficha de empleado en esta empresa.');
             $belongsToStore = $employee->stores()->where('stores.id', $storeId)->exists();
             if (!$belongsToStore) abort(403, 'Solo puedes ver horas extras de tu tienda.');
             return;

@@ -460,6 +460,70 @@ class PrivateDocumentFlowTest extends TestCase
         $this->assertSame($path, $invoice->fresh()->file_path);
     }
 
+    public function test_shared_account_sees_payrolls_and_documents_only_of_the_selected_company(): void
+    {
+        [$companyA, $admin, $fileA] = $this->companyWithAdmin();
+        $companyB = Company::create(['name' => 'Segunda']);
+        $storeB = Store::create(['company_id' => $companyB->id, 'name' => 'Norte', 'slug' => 'docs-b-'.Str::random(4)]);
+        $role = Role::query()->where('key', 'admin')->firstOrFail();
+        foreach ([$companyA, $companyB] as $company) {
+            \Illuminate\Support\Facades\DB::table('company_user')->insert([
+                'user_id' => $admin->id,
+                'company_id' => $company->id,
+                'role_id' => $role->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+        $fileA->forceFill(['user_id' => $admin->id])->save();
+        $fileB = Employee::withoutGlobalScopes()->create([
+            'company_id' => $companyB->id,
+            'full_name' => 'Ana Segunda',
+            'position' => 'Encargada',
+            'hours' => 20,
+            'start_date' => '2026-01-01',
+            'user_id' => $admin->id,
+        ]);
+        $fileB->stores()->attach($storeB->id);
+
+        $payrollA = Payroll::create([
+            'employee_id' => $fileA->id,
+            'file_name' => 'A.pdf',
+            'date' => '2026-11-01',
+            'file_path' => PrivateDocumentStorage::storeContents('payrolls/'.$fileA->id, '%PDF-1.4 nomina-a', 'pdf'),
+        ]);
+        $payrollB = Payroll::create([
+            'employee_id' => $fileB->id,
+            'file_name' => 'B.pdf',
+            'date' => '2026-11-01',
+            'file_path' => PrivateDocumentStorage::storeContents('payrolls/'.$fileB->id, '%PDF-1.4 nomina-b', 'pdf'),
+        ]);
+        $documentB = EmployeeDocument::create([
+            'employee_id' => $fileB->id,
+            'type' => 'contrato',
+            'title' => 'Contrato B',
+            'document_date' => '2026-11-01',
+            'file_path' => PrivateDocumentStorage::storeContents('employee_documents/'.$fileB->id, '%PDF-1.4 contrato-b', 'pdf'),
+            'uploaded_by' => $admin->id,
+        ]);
+
+        $inA = fn () => $this->actingAs($admin)->withSession(['company_id' => $companyA->id]);
+        $inB = fn () => $this->actingAs($admin)->withSession(['company_id' => $companyB->id]);
+
+        $inA()->get(route('payrolls.view', $payrollA))->assertOk()->assertSee('%PDF-1.4 nomina-a', false);
+        $inA()->get(route('payrolls.view', $payrollB))->assertNotFound()->assertDontSee('%PDF-1.4', false);
+        $inA()->get(route('employees.documents.download', [$fileB, $documentB]))->assertNotFound()->assertDontSee('%PDF-1.4', false);
+
+        $inB()->get(route('payrolls.view', $payrollB))->assertOk()->assertSee('%PDF-1.4 nomina-b', false);
+        $inB()->get(route('payrolls.view', $payrollA))->assertNotFound()->assertDontSee('%PDF-1.4', false);
+        $inB()->get(route('employees.documents.download', [$fileB, $documentB]))->assertOk()->assertSee('%PDF-1.4 contrato-b', false);
+
+        $this->assertSame($fileA->id, $admin->fresh()->employeeForCompany($companyA->id)?->id);
+        $this->assertSame($fileB->id, $admin->fresh()->employeeForCompany($companyB->id)?->id);
+        $this->assertSame($admin->id, (int) $fileA->fresh()->user_id);
+        $this->assertSame($admin->id, (int) $fileB->fresh()->user_id);
+    }
+
     public function test_orphan_upload_is_removed_when_no_record_points_to_it(): void
     {
         $kept = PrivateDocumentStorage::storeContents('invoices/2026', '%PDF-1.4 queda', 'pdf');

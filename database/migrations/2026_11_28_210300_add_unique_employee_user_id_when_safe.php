@@ -2,9 +2,12 @@
 
 use App\Portal\EmployeeUserLinkCheck;
 use Illuminate\Database\Migrations\Migration;
-use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
 
+/**
+ * Una cuenta puede tener una ficha por empresa: UNIQUE(company_id, user_id).
+ * Aborta sin tocar filas si una cuenta tiene dos fichas en la misma empresa, también archivadas.
+ * MySQL no compara NULL en un índice único: las fichas sin cuenta no chocan.
+ */
 return new class extends Migration
 {
     public function up(): void
@@ -14,12 +17,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        if (! EmployeeUserLinkCheck::uniqueIndexExists()) {
-            return;
-        }
-
-        Schema::table('employees', function (Blueprint $table) {
-            $table->dropUnique(['user_id']);
-        });
+        EmployeeUserLinkCheck::dropUniqueIndex();
     }
 };

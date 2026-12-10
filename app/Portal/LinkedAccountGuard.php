@@ -20,7 +20,7 @@ class LinkedAccountGuard
             return 'none';
         }
 
-        if ($this->retainsAdministrativeAccess($employee, $user)) {
+        if ($this->retainsAdministrativeAccess($employee, $user) || $this->keepsEmployeeInAnotherCompany($employee, $user)) {
             return 'kept';
         }
 
@@ -41,7 +41,7 @@ class LinkedAccountGuard
             return 'none';
         }
 
-        if ($this->retainsAdministrativeAccess($employee, $user)) {
+        if ($this->retainsAdministrativeAccess($employee, $user) || $this->keepsEmployeeInAnotherCompany($employee, $user)) {
             return 'kept';
         }
 
@@ -124,6 +124,19 @@ class LinkedAccountGuard
         }
 
         return array_diff(array_unique($storeIds), $employeeStoreIds) !== [];
+    }
+
+    /**
+     * Otra empresa conserva una ficha activa con esta cuenta. Archivar aquí no la desactiva allí.
+     */
+    private function keepsEmployeeInAnotherCompany(Employee $employee, User $user): bool
+    {
+        return DB::table('employees')
+            ->where('user_id', $user->id)
+            ->where('id', '!=', $employee->id)
+            ->where('company_id', '!=', $employee->company_id)
+            ->whereNull('deleted_at')
+            ->exists();
     }
 
     private function linkedUser(Employee $employee): ?User

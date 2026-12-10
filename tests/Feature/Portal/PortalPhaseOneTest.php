@@ -80,7 +80,7 @@ class PortalPhaseOneTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_duplicate_user_links_block_the_unique_index_without_changing_rows(): void
+    public function test_archived_duplicate_in_the_same_company_blocks_the_index_without_changing_rows(): void
     {
         $user = $this->makeUser('compartido', $this->portalRole);
         $first = $this->makeEmployee('Una', $user->id);
@@ -89,6 +89,7 @@ class PortalPhaseOneTest extends TestCase
 
         $groups = EmployeeUserLinkCheck::duplicateGroups();
         $this->assertCount(1, $groups);
+        $this->assertSame($this->company->id, $groups[0]['company_id']);
         $this->assertSame([$first->id, $second->id], $groups[0]['employee_ids']);
 
         try {
@@ -96,26 +97,100 @@ class PortalPhaseOneTest extends TestCase
             $this->fail('El índice no debía crearse.');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('No se ha modificado ningún dato', $e->getMessage());
+            $this->assertStringContainsString('empresa '.$this->company->id, $e->getMessage());
+            $this->assertStringNotContainsString('Una', $e->getMessage());
         }
 
         $this->assertFalse(EmployeeUserLinkCheck::uniqueIndexExists());
+        $this->assertFalse(EmployeeUserLinkCheck::globalUniqueIndexExists());
         $this->assertSame($user->id, (int) DB::table('employees')->where('id', $first->id)->value('user_id'));
         $this->assertSame($user->id, (int) DB::table('employees')->where('id', $second->id)->value('user_id'));
+        $this->assertNotNull(DB::table('employees')->where('id', $second->id)->value('deleted_at'));
     }
 
-    public function test_unique_index_is_added_when_there_are_no_duplicates(): void
+    public function test_active_duplicate_in_the_same_company_blocks_the_index(): void
     {
+        $user = $this->makeUser('doble', $this->portalRole);
+        $this->makeEmployee('Ficha Uno', $user->id);
+        $this->makeEmployee('Ficha Dos', $user->id);
+        $this->makeEmployee('Otra Empresa', $user->id, null, null, $this->otherCompany);
+
+        $groups = EmployeeUserLinkCheck::duplicateGroups();
+        $this->assertCount(1, $groups);
+        $this->assertSame($this->company->id, $groups[0]['company_id']);
+        $this->assertCount(2, $groups[0]['employee_ids']);
+
+        $this->expectException(RuntimeException::class);
+        EmployeeUserLinkCheck::addUniqueIndex();
+    }
+
+    public function test_one_account_with_one_file_per_company_gets_the_composite_index(): void
+    {
+        $user = $this->makeUser('dos.empresas', $this->adminRole, $this->company->id);
+        $first = $this->makeEmployee('Ficha Empresa A', $user->id);
+        $second = $this->makeEmployee('Ficha Empresa B', $user->id, null, null, $this->otherCompany);
         $this->makeEmployee('Sin usuario');
         $this->makeEmployee('Otra sin usuario');
+
         $this->assertSame([], EmployeeUserLinkCheck::duplicateGroups());
+        $this->assertSame([[
+            'user_id' => $user->id,
+            'company_ids' => [$this->company->id, $this->otherCompany->id],
+            'employee_ids' => [$first->id, $second->id],
+        ]], EmployeeUserLinkCheck::crossCompanyGroups());
 
         EmployeeUserLinkCheck::addUniqueIndex();
+        EmployeeUserLinkCheck::addUniqueIndex();
         $this->assertTrue(EmployeeUserLinkCheck::uniqueIndexExists());
+        $this->assertFalse(EmployeeUserLinkCheck::globalUniqueIndexExists());
 
-        $user = $this->makeUser('unica', $this->portalRole);
-        $this->makeEmployee('Vinculada', $user->id);
+        $this->makeEmployee('Tercera sin usuario');
+        $this->assertSame($user->id, (int) DB::table('employees')->where('id', $first->id)->value('user_id'));
+        $this->assertSame($user->id, (int) DB::table('employees')->where('id', $second->id)->value('user_id'));
+
         $this->expectException(\Illuminate\Database\QueryException::class);
-        $this->makeEmployee('Repetida', $user->id);
+        $this->makeEmployee('Repetida en A', $user->id);
+    }
+
+    public function test_migration_creates_and_drops_only_the_composite_index(): void
+    {
+        $user = $this->makeUser('migrada', $this->adminRole, $this->company->id);
+        $this->makeEmployee('Ficha A', $user->id);
+        $this->makeEmployee('Ficha B', $user->id, null, null, $this->otherCompany);
+        $migration = include database_path('migrations/2026_11_28_210300_add_unique_employee_user_id_when_safe.php');
+
+        $migration->up();
+        $this->assertTrue(EmployeeUserLinkCheck::uniqueIndexExists());
+        $this->assertFalse(EmployeeUserLinkCheck::globalUniqueIndexExists());
+
+        $migration->down();
+        $this->assertFalse(EmployeeUserLinkCheck::uniqueIndexExists());
+        $this->assertSame(2, DB::table('employees')->where('user_id', $user->id)->count());
+    }
+
+    public function test_link_check_command_accepts_other_companies_and_rejects_the_same_company(): void
+    {
+        $user = $this->makeUser('comando', $this->adminRole, $this->company->id);
+        $first = $this->makeEmployee('Nombre Privado', $user->id, 'privado@ejemplo.test');
+        $second = $this->makeEmployee('Nombre Ajeno', $user->id, null, null, $this->otherCompany);
+
+        $this->artisan('portal:check-employee-links')
+            ->expectsOutputToContain('permitido')
+            ->expectsOutputToContain('user_id '.$user->id.' → empresas '.$this->company->id.', '.$this->otherCompany->id.' · fichas '.$first->id.', '.$second->id)
+            ->expectsOutputToContain('No hay cuentas con dos fichas en la misma empresa.')
+            ->doesntExpectOutputToContain('Nombre Privado')
+            ->doesntExpectOutputToContain('privado@ejemplo.test')
+            ->assertExitCode(0);
+
+        $archived = $this->makeEmployee('Archivada Privada', $user->id);
+        $archived->delete();
+
+        $this->artisan('portal:check-employee-links')
+            ->expectsOutputToContain('user_id '.$user->id.' · empresa '.$this->company->id.' → fichas '.$first->id.', '.$archived->id)
+            ->doesntExpectOutputToContain('Archivada Privada')
+            ->assertExitCode(1);
+
+        $this->assertSame(3, DB::table('employees')->where('user_id', $user->id)->count());
     }
 
     public function test_email_invitation_is_single_use_and_creates_a_portal_only_account(): void
@@ -296,6 +371,146 @@ class PortalPhaseOneTest extends TestCase
             'password' => 'clave-segura-1',
         ])->assertSessionHasErrors('username');
         $this->assertSame(2, DB::table('employees')->where('user_id', $shared->id)->count());
+    }
+
+    public function test_account_with_files_in_two_companies_keeps_backoffice_and_portal_stays_closed(): void
+    {
+        $admin = $this->makeUser('admin.dos', $this->adminRole, $this->company->id, 'clave-segura-1');
+        DB::table('company_user')->insert([
+            ['user_id' => $admin->id, 'company_id' => $this->company->id, 'role_id' => $this->adminRole->id, 'created_at' => now(), 'updated_at' => now()],
+            ['user_id' => $admin->id, 'company_id' => $this->otherCompany->id, 'role_id' => $this->adminRole->id, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+        $first = $this->makeEmployee('Ficha Empresa A', $admin->id);
+        $second = $this->makeEmployee('Ficha Empresa B', $admin->id, null, null, $this->otherCompany);
+        $first->dni = '11111111H';
+        $first->save();
+        $second->dni = '22222222J';
+        $second->save();
+
+        $this->post('/login', [
+            'username' => 'admin.dos',
+            'password' => 'clave-segura-1',
+        ])->assertRedirect(route('dashboard'));
+        $this->assertAuthenticatedAs($admin);
+
+        session(['company_id' => $this->otherCompany->id]);
+        $this->assertSame($second->id, $admin->fresh()->employeeForCompany()?->id);
+        session(['company_id' => $this->company->id]);
+        $this->assertSame($first->id, $admin->fresh()->employeeForCompany()?->id);
+
+        foreach ([route('portal.home'), route('portal.perfil', ['employee_id' => $first->id])] as $url) {
+            $this->get($url)
+                ->assertForbidden()
+                ->assertDontSee('11111111H')
+                ->assertDontSee('22222222J');
+        }
+
+        auth()->logout();
+        session()->flush();
+        $this->post(route('portal.login.store'), [
+            'username' => 'admin.dos',
+            'password' => 'clave-segura-1',
+        ])->assertSessionHasErrors(['username' => 'Esta cuenta no puede usarse porque está vinculada a más de una ficha.']);
+        $this->assertGuest();
+
+        $this->assertSame(1, User::query()->count());
+        $this->assertSame($admin->id, (int) $first->fresh()->user_id);
+        $this->assertSame($admin->id, (int) $second->fresh()->user_id);
+    }
+
+    public function test_portal_only_account_with_files_in_two_companies_is_logged_out_safely(): void
+    {
+        $user = $this->makeUser('portal.dos', $this->portalRole, $this->company->id, 'clave-segura-1');
+        $this->makeEmployee('Ficha A Portal', $user->id);
+        $other = $this->makeEmployee('Ficha B Portal', $user->id, null, null, $this->otherCompany);
+        $other->dni = '33333333P';
+        $other->save();
+
+        $this->post(route('portal.login.store'), [
+            'username' => 'portal.dos',
+            'password' => 'clave-segura-1',
+        ])->assertSessionHasErrors('username');
+        $this->assertGuest();
+
+        $this->actingAs($user)
+            ->get(route('portal.perfil', ['employee_id' => $other->id]))
+            ->assertRedirect(route('portal.login'));
+        $this->assertGuest();
+
+        $this->post('/login', [
+            'username' => 'portal.dos',
+            'password' => 'clave-segura-1',
+        ])->assertSessionHasErrors('username');
+        $this->assertGuest();
+    }
+
+    public function test_invitations_link_files_of_other_companies_without_new_accounts(): void
+    {
+        Mail::fake();
+        $admin = $this->makeUser('admin.invita', $this->adminRole, $this->company->id);
+
+        $boss = $this->makeUser('jefa.dos', $this->adminRole, $this->otherCompany->id);
+        $this->makeEmployee('Jefa Empresa B', $boss->id, 'jefa.dos@ejemplo.test', null, $this->otherCompany);
+        $bossInA = $this->makeEmployee('Jefa Empresa A', $boss->id, 'jefa.dos@ejemplo.test');
+
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('employees.portal-access.store', $bossInA))
+            ->assertRedirect(route('employees.show', $bossInA))
+            ->assertSessionHas('status');
+        $this->assertSame($boss->id, (int) $bossInA->fresh()->user_id);
+        $this->assertSame($this->adminRole->id, (int) $boss->fresh()->role_id);
+
+        $pending = User::create([
+            'company_id' => $this->otherCompany->id,
+            'username' => 'pendiente.dos',
+            'name' => 'Pendiente',
+            'email' => 'pendiente@ejemplo.test',
+            'password' => 'clave-temporal-1',
+            'role_id' => $this->portalRole->id,
+            'is_active' => true,
+            'must_change_password' => true,
+            'activated_at' => null,
+        ]);
+        $this->makeEmployee('Pendiente B', $pending->id, 'pendiente@ejemplo.test', null, $this->otherCompany);
+        $pendingInA = $this->makeEmployee('Pendiente A', $pending->id, 'pendiente@ejemplo.test');
+        $hash = $pending->fresh()->password;
+
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('employees.portal-access.store', $pendingInA))
+            ->assertSessionHasErrors('portal');
+
+        $pending->refresh();
+        $this->assertSame($this->otherCompany->id, (int) $pending->company_id);
+        $this->assertSame($hash, $pending->password);
+        $this->assertSame(0, DB::table('portal_access_tokens')->where('user_id', $pending->id)->count());
+        Mail::assertNothingSent();
+        $this->assertSame(3, User::query()->count());
+    }
+
+    public function test_invitation_refuses_a_second_file_of_the_same_company(): void
+    {
+        Mail::fake();
+        $admin = $this->makeUser('admin.mismo', $this->adminRole, $this->company->id);
+        $pending = User::create([
+            'company_id' => $this->company->id,
+            'username' => 'pendiente.mismo',
+            'name' => 'Pendiente',
+            'email' => 'pendiente.mismo@ejemplo.test',
+            'password' => 'clave-temporal-1',
+            'role_id' => $this->portalRole->id,
+            'is_active' => true,
+            'must_change_password' => true,
+            'activated_at' => null,
+        ]);
+        $archived = $this->makeEmployee('Antigua Mismo', $pending->id);
+        $archived->delete();
+        $current = $this->makeEmployee('Actual Mismo', $pending->id, 'pendiente.mismo@ejemplo.test');
+
+        $this->actingAs($admin)->withSession(['company_id' => $this->company->id])
+            ->post(route('employees.portal-access.store', $current))
+            ->assertSessionHasErrors(['portal' => 'Ese usuario ya está vinculado a otra ficha de esta empresa. No se ha modificado el vínculo.']);
+        Mail::assertNothingSent();
+        $this->assertSame(2, User::query()->count());
     }
 
     public function test_linked_admin_keeps_the_same_account_and_opens_only_her_portal_data(): void

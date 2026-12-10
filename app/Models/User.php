@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\BelongsToCompanyScope;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
@@ -91,9 +93,33 @@ class User extends Authenticatable
         return $this->hasMany(CompanyUser::class);
     }
 
-    public function employee()
+    /**
+     * Fichas de esta cuenta. Puede haber una por empresa.
+     */
+    public function employees(): HasMany
     {
-        return $this->hasOne(Employee::class, 'user_id');
+        return $this->hasMany(Employee::class, 'user_id')
+            ->withoutGlobalScope(BelongsToCompanyScope::class);
+    }
+
+    /**
+     * Ficha de la cuenta en una empresa, por defecto la seleccionada en sesión.
+     * Devuelve null sin empresa o si no hay exactamente una ficha activa: nunca elige entre varias.
+     */
+    public function employeeForCompany(?int $companyId = null): ?Employee
+    {
+        $companyId ??= session()->has('company_id') ? (int) session('company_id') : null;
+        if (! $companyId) {
+            return null;
+        }
+
+        $matches = $this->employees()
+            ->where('employees.company_id', $companyId)
+            ->orderBy('employees.id')
+            ->limit(2)
+            ->get();
+
+        return $matches->count() === 1 ? $matches->first() : null;
     }
 
     public function financialEntries()

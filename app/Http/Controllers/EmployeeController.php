@@ -262,10 +262,11 @@ class EmployeeController extends Controller
                 'shirt_size' => 'nullable|string|max:50',
                 'blazer_size' => 'nullable|string|max:50',
                 'pants_size' => 'nullable|string|max:50',
-                'user_id' => 'nullable|exists:users,id',
+                'user_id' => $this->linkedUserRules(session('company_id')),
                 'store_ids' => 'required|array|min:1',
                 'store_ids.*' => 'exists:stores,id',
             ] + $this->contractAssignmentRules(), [
+                'user_id.unique' => 'Esa cuenta ya está vinculada a otra ficha de esta empresa.',
                 'birth_date.date' => 'La fecha de nacimiento no es válida.',
                 'birth_date.before_or_equal' => 'La fecha de nacimiento no puede ser posterior a hoy.',
                 'birth_date.after' => 'La fecha de nacimiento no es válida.',
@@ -824,6 +825,23 @@ class EmployeeController extends Controller
     }
 
     /**
+     * Una cuenta puede tener una ficha por empresa. Cuenta también las fichas archivadas.
+     *
+     * @return array<int, mixed>
+     */
+    private function linkedUserRules(mixed $companyId, ?int $ignoreEmployeeId = null): array
+    {
+        $companyId = $companyId === null || $companyId === '' ? null : (int) $companyId;
+        $unique = Rule::unique('employees', 'user_id')
+            ->where(fn ($q) => $companyId === null ? $q->whereNull('company_id') : $q->where('company_id', $companyId));
+        if ($ignoreEmployeeId !== null) {
+            $unique->ignore($ignoreEmployeeId);
+        }
+
+        return ['nullable', 'exists:users,id', $unique];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function contractAssignmentRules(): array
@@ -1043,7 +1061,7 @@ class EmployeeController extends Controller
                 'shirt_size' => 'nullable|string|max:50',
                 'blazer_size' => 'nullable|string|max:50',
                 'pants_size' => 'nullable|string|max:50',
-                'user_id' => 'nullable|exists:users,id',
+                'user_id' => $this->linkedUserRules($employee->company_id, $employee->id),
                 'store_ids' => 'required|array|min:1',
                 'store_ids.*' => 'exists:stores,id',
             ] + $this->contractAssignmentRules();
@@ -1057,6 +1075,7 @@ class EmployeeController extends Controller
                 $rules['position'] = 'required|string|max:255';
             }
             $validated = $request->validate($rules, [
+                'user_id.unique' => 'Esa cuenta ya está vinculada a otra ficha de esta empresa.',
                 'birth_date.date' => 'La fecha de nacimiento no es válida.',
                 'birth_date.before_or_equal' => 'La fecha de nacimiento no puede ser posterior a hoy.',
                 'birth_date.after' => 'La fecha de nacimiento no es válida.',

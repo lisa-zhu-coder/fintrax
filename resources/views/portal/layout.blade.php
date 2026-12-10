@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Workforce">
     <title>@yield('title', 'Fintrax Workforce')</title>
-    <link rel="manifest" href="/mi/manifest.webmanifest">
+    <link rel="manifest" href="/mi/manifest.webmanifest" crossorigin="use-credentials">
     <link rel="icon" type="image/png" sizes="32x32" href="/mi/icons/favicon-32.png">
     <link rel="icon" type="image/png" sizes="192x192" href="/mi/icons/icon-192.png">
     <link rel="apple-touch-icon" href="/mi/apple-touch-icon.png" sizes="180x180">

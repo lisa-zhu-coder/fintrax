@@ -1082,10 +1082,10 @@ class PortalPhaseOneTest extends TestCase
 
     public function test_install_icons_are_the_opaque_workforce_logo_and_stay_separate(): void
     {
-        $this->get(route('portal.login'))
-            ->assertOk()
-            ->assertSee('<link rel="manifest" href="/mi/manifest.webmanifest">', false)
-            ->assertSee('<link rel="apple-touch-icon" href="/mi/apple-touch-icon.png" sizes="180x180">', false);
+        $login = $this->get(route('portal.login'))->assertOk();
+        $login->assertSee('<link rel="manifest" href="/mi/manifest.webmanifest" crossorigin="use-credentials">', false);
+        $login->assertSee('<link rel="apple-touch-icon" href="/mi/apple-touch-icon.png" sizes="180x180">', false);
+        $this->assertSame(1, substr_count($login->getContent(), 'rel="manifest"'));
 
         foreach ([
             'resources/views/portal/layout.blade.php',
@@ -1093,9 +1093,17 @@ class PortalPhaseOneTest extends TestCase
             'public/portal-assets/offline.html',
         ] as $view) {
             $html = file_get_contents(base_path($view));
-            $this->assertStringContainsString('href="/mi/manifest.webmanifest"', $html);
+            $this->assertSame(1, substr_count($html, 'rel="manifest"'));
+            $this->assertStringContainsString('href="/mi/manifest.webmanifest" crossorigin="use-credentials"', $html);
             $this->assertStringContainsString('href="/mi/apple-touch-icon.png"', $html);
         }
+
+        $terminalHtml = file_get_contents(base_path('resources/views/workforce/terminal.blade.php'));
+        $backofficeHtml = file_get_contents(base_path('resources/views/partials/web-icons.blade.php'));
+        $this->assertStringNotContainsString('crossorigin="use-credentials"', $terminalHtml);
+        $this->assertStringNotContainsString('/mi/manifest.webmanifest', $terminalHtml);
+        $this->assertStringNotContainsString('crossorigin="use-credentials"', $backofficeHtml);
+        $this->assertStringNotContainsString('/mi/manifest.webmanifest', $backofficeHtml);
 
         $served = $this->get('/mi/manifest.webmanifest')->assertOk();
         $served->assertHeader('Content-Type', 'application/manifest+json');

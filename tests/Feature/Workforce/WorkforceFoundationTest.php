@@ -71,7 +71,70 @@ class WorkforceFoundationTest extends TestCase
 
     public function test_bootstrap_requires_device_token(): void
     {
-        $this->getJson('/api/workforce/terminal/bootstrap')->assertStatus(401);
+        $this->getJson('/api/workforce/terminal/bootstrap')
+            ->assertStatus(401)
+            ->assertJsonPath('code', 'device_unauthorized')
+            ->assertHeaderMissing('WWW-Authenticate');
+    }
+
+    public function test_device_header_authorizes_bootstrap_sync_and_punches_without_bearer(): void
+    {
+        $this->withHeader('X-Workforce-Device-Token', $this->token)
+            ->getJson('/api/workforce/terminal/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $this->withHeader('X-Workforce-Device-Token', $this->token)
+            ->postJson('/api/workforce/punches', [
+                'intent' => 'arrival',
+                'pin' => '0123',
+                'idempotency_key' => (string) Str::uuid(),
+            ])->assertOk()
+            ->assertJsonPath('type', 'clock_in');
+
+        $this->withHeader('X-Workforce-Device-Token', $this->token)
+            ->postJson('/api/workforce/sync', [
+                'events' => [[
+                    'uuid' => (string) Str::uuid(),
+                    'idempotency_key' => (string) Str::uuid(),
+                    'employee_id' => $this->employee->id,
+                    'type' => 'clock_out',
+                    'origin_recorded_at' => now()->subMinute()->toIso8601String(),
+                    'device_sequence' => 2,
+                    'trusted_server_anchor_at' => now()->subMinutes(5)->toIso8601String(),
+                ]],
+            ])->assertOk()
+            ->assertJsonMissing(['code' => 'device_unauthorized']);
+
+        $this->withHeader('X-Workforce-Device-Token', 'token-invalido')
+            ->getJson('/api/workforce/terminal/bootstrap')
+            ->assertStatus(401)
+            ->assertJsonPath('code', 'device_unauthorized')
+            ->assertHeaderMissing('WWW-Authenticate');
+
+        $this->withToken($this->token)
+            ->getJson('/api/workforce/terminal/bootstrap')
+            ->assertOk();
+
+        app(DeviceAuthService::class)->revoke($this->device);
+
+        $this->withHeader('X-Workforce-Device-Token', $this->token)
+            ->getJson('/api/workforce/terminal/bootstrap')
+            ->assertStatus(401)
+            ->assertJsonPath('code', 'device_unauthorized');
+
+        $this->withHeader('X-Workforce-Device-Token', $this->token)
+            ->postJson('/api/workforce/sync', [
+                'events' => [[
+                    'uuid' => (string) Str::uuid(),
+                    'idempotency_key' => (string) Str::uuid(),
+                    'employee_id' => $this->employee->id,
+                    'type' => 'clock_in',
+                    'origin_recorded_at' => now()->toIso8601String(),
+                    'device_sequence' => 3,
+                ]],
+            ])->assertStatus(401)
+            ->assertJsonPath('code', 'device_unauthorized');
     }
 
     public function test_online_clock_in_with_leading_zero_pin(): void

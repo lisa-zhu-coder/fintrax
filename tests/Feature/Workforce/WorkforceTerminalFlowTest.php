@@ -165,6 +165,23 @@ class WorkforceTerminalFlowTest extends TestCase
         }
     }
 
+    public function test_terminal_keeps_authorization_free_for_perimeter_auth(): void
+    {
+        $sync = file_get_contents(public_path('workforce/js/sync.js'));
+        $app = file_get_contents(public_path('workforce/js/terminal-app.js'));
+        $worker = file_get_contents(public_path('workforce/sw.js'));
+
+        $this->assertStringContainsString("'X-Workforce-Device-Token'", $sync);
+        $this->assertStringNotContainsString('Bearer', $sync);
+        $this->assertDoesNotMatchRegularExpression('/Authorization\s*:/', $sync);
+        $this->assertStringNotContainsString('token=', $sync);
+        $this->assertStringContainsString("data.code === 'device_unauthorized'", $sync);
+        $this->assertStringContainsString("code: 'auth_blocked'", $sync);
+        $this->assertStringContainsString('El terminal sigue activado.', $app);
+        $this->assertStringNotContainsString('Bearer', $app);
+        $this->assertStringContainsString("const CACHE = CACHE_PREFIX + 'v11';", $worker);
+    }
+
     public function test_offline_pin_flag_remains_disabled(): void
     {
         $this->assertFalse((bool) config('workforce.offline_pin.enabled'));

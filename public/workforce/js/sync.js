@@ -25,12 +25,46 @@
   async function authHeaders() {
     const auth = await WorkforceDB.loadAuth();
     if (!auth?.token) return null;
-    return csrfHeaders({ Authorization: 'Bearer ' + auth.token });
+    // La cabecera Authorization queda libre para la protección perimetral del entorno.
+    return csrfHeaders({ 'X-Workforce-Device-Token': auth.token });
+  }
+
+  async function readJson(res) {
+    const text = await res.text();
+    if (!text) return {};
+    try {
+      const data = JSON.parse(text);
+      return data && typeof data === 'object' ? data : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  /**
+   * Solo un 401 JSON de Laravel con device_unauthorized revoca el terminal.
+   * Un 401 del perímetro no trae ese código y no borra el token local.
+   */
+  async function interpretResponse(res) {
+    const data = await readJson(res);
+    if (res.status === 401 && data.code === 'device_unauthorized') {
+      await WorkforceDB.clearAuth();
+      await WorkforceDB.setMeta('bootstrap', { id: 'bootstrap', value: null });
+      return { ok: false, code: 'device_revoked', status: 401, data: { code: 'device_unauthorized' } };
+    }
+    if (res.status === 401) {
+      return { ok: false, code: 'auth_blocked', status: 401, data: {} };
+    }
+    return {
+      ok: res.ok,
+      status: res.status,
+      code: res.ok ? null : (data.code || 'http_error'),
+      data,
+    };
   }
 
   /**
    * Comprueba bootstrap con el servidor.
-   * @returns {Promise<{ok:true, data:object}|{ok:false, code:'no_auth'|'device_revoked'|'offline'|'http_error', status?:number}>}
+   * @returns {Promise<{ok:true, data:object}|{ok:false, code:'no_auth'|'device_revoked'|'auth_blocked'|'offline'|'http_error', status?:number}>}
    */
   async function probeOnline() {
     try {
@@ -45,14 +79,9 @@
         credentials: 'same-origin',
       });
       clearTimeout(t);
-      if (res.status === 401) {
-        // Revocado o token inválido: borrar credenciales locales para forzar reactivación.
-        await WorkforceDB.clearAuth();
-        await WorkforceDB.setMeta('bootstrap', { id: 'bootstrap', value: null });
-        return { ok: false, code: 'device_revoked', status: 401 };
-      }
-      if (!res.ok) return { ok: false, code: 'http_error', status: res.status };
-      const data = await res.json();
+      const outcome = await interpretResponse(res);
+      if (!outcome.ok) return outcome;
+      const data = outcome.data;
       await WorkforceDB.setMeta('last_server_time', { id: 'last_server_time', value: data.server_time });
       await WorkforceDB.setMeta('bootstrap', { id: 'bootstrap', value: data });
       return { ok: true, data };
@@ -88,13 +117,10 @@
         cache: 'no-store',
         credentials: 'same-origin',
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 401) {
-        await WorkforceDB.clearAuth();
-        await WorkforceDB.setMeta('bootstrap', { id: 'bootstrap', value: null });
-        return { ok: false, code: 'device_revoked', data };
-      }
-      if (!res.ok || !data.ok) {
+      const outcome = await interpretResponse(res);
+      if (outcome.code === 'device_revoked' || outcome.code === 'auth_blocked') return outcome;
+      const data = outcome.data;
+      if (!outcome.ok || !data.ok) {
         return { ok: false, code: data.code || 'sync_error', data };
       }
       for (const result of data.results || []) {
@@ -127,5 +153,5 @@
     timer = null;
   }
 
-  global.WorkforceSync = { probeOnline, syncPending, startPeriodic, stopPeriodic, authHeaders, csrfHeaders, apiBase };
+  global.WorkforceSync = { probeOnline, syncPending, startPeriodic, stopPeriodic, authHeaders, csrfHeaders, apiBase, interpretResponse };
 })(window);

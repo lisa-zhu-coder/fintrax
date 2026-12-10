@@ -208,6 +208,18 @@
     if (message) setFlash('warn', message);
   }
 
+  async function reactToAuth(result) {
+    if (!result || result.ok) return false;
+    if (result.code === 'device_revoked') {
+      await forceActivateScreen('Este terminal fue revocado. Actívalo de nuevo con un código nuevo.');
+      return true;
+    }
+    if (result.code === 'auth_blocked') {
+      setFlash('warn', 'No se pudo conectar con Fintrax. El terminal sigue activado.');
+    }
+    return false;
+  }
+
   async function init() {
     await WorkforceDB.requestPersistentStorage();
     const auth = await WorkforceDB.loadAuth();
@@ -219,8 +231,7 @@
     }
     applyTheme(resolveTheme(auth.device?.theme || 'system'));
     const probe = await WorkforceSync.probeOnline();
-    if (!probe.ok && probe.code === 'device_revoked') {
-      await forceActivateScreen('Este terminal fue revocado. Actívalo de nuevo con un código nuevo.');
+    if (await reactToAuth(probe)) {
       render();
       return;
     }
@@ -245,8 +256,7 @@
     render();
     startClock();
     WorkforceSync.startPeriodic(45000, async (syncResult, bootData, probeResult) => {
-      if (probeResult && !probeResult.ok && probeResult.code === 'device_revoked') {
-        await forceActivateScreen('Este terminal fue revocado. Actívalo de nuevo con un código nuevo.');
+      if (await reactToAuth(probeResult)) {
         render();
         return;
       }
@@ -255,8 +265,7 @@
         state.bootstrap = probeResult.data;
         await WorkforceSync.syncPending();
       }
-      if (syncResult && syncResult.code === 'device_revoked') {
-        await forceActivateScreen('Este terminal fue revocado. Actívalo de nuevo con un código nuevo.');
+      if (await reactToAuth(syncResult)) {
         render();
         return;
       }
@@ -271,8 +280,7 @@
     });
     window.addEventListener('online', async () => {
       const probe2 = await WorkforceSync.probeOnline();
-      if (!probe2.ok && probe2.code === 'device_revoked') {
-        await forceActivateScreen('Este terminal fue revocado. Actívalo de nuevo con un código nuevo.');
+      if (await reactToAuth(probe2)) {
         render();
         return;
       }
@@ -408,7 +416,15 @@
       const res = await fetch(WorkforceSync.apiBase() + '/punches', {
         method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store', credentials: 'same-origin',
       });
-      const data = await res.json();
+      const outcome = await WorkforceSync.interpretResponse(res);
+      if (await reactToAuth(outcome) || outcome.code === 'auth_blocked') {
+        clearPinMemory();
+        state.busy = false;
+        state.screen = 'home';
+        render();
+        return;
+      }
+      const data = outcome.data;
       if (data.requires_choice) {
         state.choiceToken = data.choice_token || null;
         state.screen = 'choice';
@@ -447,8 +463,15 @@
       const res = await fetch(WorkforceSync.apiBase() + '/punches', {
         method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store', credentials: 'same-origin',
       });
-      const data = await res.json();
-      handlePunchResult(data, recordedAt);
+      const outcome = await WorkforceSync.interpretResponse(res);
+      if (await reactToAuth(outcome) || outcome.code === 'auth_blocked') {
+        clearPinMemory();
+        state.busy = false;
+        state.screen = 'home';
+        render();
+        return;
+      }
+      handlePunchResult(outcome.data, recordedAt);
     } catch (e) {
       setFlash('error', 'Error de sincronización.');
       state.screen = 'home';
@@ -474,8 +497,7 @@
     state.busy = true;
     renderChrome();
     const probe = await WorkforceSync.probeOnline();
-    if (!probe.ok && probe.code === 'device_revoked') {
-      await forceActivateScreen('Este terminal fue revocado. Actívalo de nuevo con un código nuevo.');
+    if (await reactToAuth(probe)) {
       state.busy = false;
       render();
       return;
@@ -485,14 +507,14 @@
       state.bootstrap = probe.data;
       const r = await WorkforceSync.syncPending();
       if (r.ok) setFlash('ok', 'Sincronización completada.');
-      else setFlash('warn', r.code === 'device_revoked' ? 'Dispositivo revocado.' : 'Error de sincronización.');
-      if (r.code === 'device_revoked') {
-        await forceActivateScreen('Este terminal fue revocado. Actívalo de nuevo con un código nuevo.');
+      else if (await reactToAuth(r)) {
         state.busy = false;
         render();
         return;
+      } else if (r.code !== 'auth_blocked') {
+        setFlash('warn', 'Error de sincronización.');
       }
-    } else {
+    } else if (probe.code !== 'auth_blocked') {
       setFlash('warn', 'Sin conexión con Fintrax.');
     }
     await refreshPending();

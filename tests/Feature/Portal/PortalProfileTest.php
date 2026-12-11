@@ -200,7 +200,8 @@ class PortalProfileTest extends TestCase
 
         $this->get(route('portal.perfil.documentos'))
             ->assertOk()
-            ->assertSee('cuando estén disponibles')
+            ->assertSee('Todavía no hay nóminas disponibles.')
+            ->assertSee('Todavía no hay documentos personales disponibles.')
             ->assertDontSee('type="file"', false);
 
         $this->get(route('portal.perfil.solicitudes'))
@@ -352,7 +353,7 @@ class PortalProfileTest extends TestCase
         $this->assertStringContainsString('.tags li', $css);
         $this->assertStringContainsString('text-align: left', $css);
         $this->assertStringContainsString('overflow-wrap: anywhere', $css);
-        $this->assertStringContainsString("const CACHE = 'fintrax-portal-shell-v30';", file_get_contents(public_path('portal-assets/sw.js')));
+        $this->assertStringContainsString("const CACHE = 'fintrax-portal-shell-v31';", file_get_contents(public_path('portal-assets/sw.js')));
         $this->assertStringContainsString('calc(128px + env(safe-area-inset-bottom))', $css);
     }
 
@@ -470,6 +471,28 @@ class PortalProfileTest extends TestCase
             $table->id();
             $table->unsignedBigInteger('employee_id');
             $table->unsignedBigInteger('store_id');
+            $table->timestamps();
+        });
+        Schema::create('payrolls', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('employee_id');
+            $table->string('file_name')->nullable();
+            $table->date('date')->nullable();
+            $table->unsignedTinyInteger('month')->nullable();
+            $table->unsignedSmallInteger('year')->nullable();
+            $table->text('base64_content')->nullable();
+            $table->string('file_path')->nullable();
+            $table->timestamps();
+            $table->softDeletes();
+        });
+        Schema::create('employee_documents', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('employee_id');
+            $table->string('type')->nullable();
+            $table->string('title')->nullable();
+            $table->date('document_date')->nullable();
+            $table->string('file_path')->nullable();
+            $table->unsignedBigInteger('uploaded_by')->nullable();
             $table->timestamps();
         });
     }

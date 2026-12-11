@@ -610,7 +610,19 @@ Route::prefix('mi')->middleware('portal.nocache')->group(function () {
         Route::get('/perfil/laboral', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilLaboral'])->name('portal.perfil.laboral');
         Route::get('/perfil/banco', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilBanco'])->name('portal.perfil.banco');
         Route::get('/perfil/banco/iban', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilIban'])->name('portal.perfil.iban');
-        Route::get('/perfil/documentos', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilDocumentos'])->name('portal.perfil.documentos');
+        Route::get('/perfil/documentos', [\App\Http\Controllers\Portal\PortalDocumentController::class, 'index'])->name('portal.perfil.documentos');
+        Route::get('/perfil/nominas/{payroll}', [\App\Http\Controllers\Portal\PortalDocumentController::class, 'showPayroll'])
+            ->whereNumber('payroll')
+            ->name('portal.perfil.nominas.ver');
+        Route::get('/perfil/nominas/{payroll}/descargar', [\App\Http\Controllers\Portal\PortalDocumentController::class, 'downloadPayroll'])
+            ->whereNumber('payroll')
+            ->name('portal.perfil.nominas.descargar');
+        Route::get('/perfil/documentos/{document}', [\App\Http\Controllers\Portal\PortalDocumentController::class, 'showDocument'])
+            ->whereNumber('document')
+            ->name('portal.perfil.documentos.ver');
+        Route::get('/perfil/documentos/{document}/descargar', [\App\Http\Controllers\Portal\PortalDocumentController::class, 'downloadDocument'])
+            ->whereNumber('document')
+            ->name('portal.perfil.documentos.descargar');
         Route::get('/perfil/uniforme', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilUniforme'])->name('portal.perfil.uniforme');
         Route::get('/perfil/seguridad', [\App\Http\Controllers\Portal\PortalHomeController::class, 'perfilSeguridad'])->name('portal.perfil.seguridad');
         Route::post('/pin/mostrar', [\App\Http\Controllers\Portal\PortalPinController::class, 'reveal'])->name('portal.pin.reveal');

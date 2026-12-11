@@ -41,7 +41,7 @@
         </a>
         <a href="{{ route('portal.perfil.documentos') }}">
             <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v6h6"/></svg>
-            <span class="menu-copy"><strong>Mis documentos</strong><small>Expediente</small></span>
+            <span class="menu-copy"><strong>Mis documentos</strong><small>Nóminas y documentos</small></span>
             <svg class="menu-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
         </a>
         <a href="{{ route('portal.perfil.uniforme') }}">

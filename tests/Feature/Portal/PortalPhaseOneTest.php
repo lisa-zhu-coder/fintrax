@@ -1276,7 +1276,7 @@ class PortalPhaseOneTest extends TestCase
         $this->assertStringStartsWith('/icons/', $backoffice['icons'][0]['src']);
 
         $worker = file_get_contents(public_path('portal-assets/sw.js'));
-        $this->assertStringContainsString("const CACHE = 'fintrax-portal-shell-v30';", $worker);
+        $this->assertStringContainsString("const CACHE = 'fintrax-portal-shell-v31';", $worker);
         $this->assertStringContainsString("'/mi/icons/apple-touch-icon.png'", $worker);
         $this->assertStringContainsString("'/mi/apple-touch-icon.png'", $worker);
         $this->assertStringContainsString("'/mi/icons/icon-192.png'", $worker);

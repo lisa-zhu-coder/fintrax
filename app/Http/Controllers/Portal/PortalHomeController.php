@@ -143,15 +143,6 @@ class PortalHomeController extends Controller
         return response()->json(['iban' => $iban]);
     }
 
-    public function perfilDocumentos()
-    {
-        return view('portal.seccion', [
-            'title' => 'Mis documentos',
-            'rows' => [],
-            'note' => 'Los documentos de tu expediente se consultarán aquí cuando estén disponibles.',
-        ]);
-    }
-
     public function perfilUniforme(Request $request)
     {
         $employee = $this->employee($request);

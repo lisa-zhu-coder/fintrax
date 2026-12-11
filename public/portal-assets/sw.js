@@ -1,5 +1,5 @@
 /* Shell estático del portal. No cachea HTML de horarios, horas, perfil ni respuestas de la API. */
-const CACHE = 'fintrax-portal-shell-v30';
+const CACHE = 'fintrax-portal-shell-v31';
 const SHELL = [
   '/mi/offline.html',
   '/mi/css/portal.css',

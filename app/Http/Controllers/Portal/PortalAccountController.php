@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Portal;
 use App\Http\Controllers\Controller;
 use App\Models\PortalAccessToken;
 use App\Portal\PortalAccessService;
+use App\Portal\PortalCompanyChoiceRequired;
 use App\Portal\PortalIdentity;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -108,10 +109,12 @@ class PortalAccountController extends Controller
         Auth::login($user, false);
         $request->session()->regenerate();
         \App\Http\Middleware\AuthenticatePasswordSession::storeCurrent($request);
-        $employee = $this->identity->resolve($user);
-        if ($user->isPortalEmployee()) {
-            $request->session()->put('company_id', (int) $employee->company_id);
+        try {
+            $employee = $this->identity->resolve($user);
+        } catch (PortalCompanyChoiceRequired) {
+            return redirect()->route('portal.company');
         }
+        $this->identity->remember($user, $employee);
 
         return redirect()->route('portal.home');
     }

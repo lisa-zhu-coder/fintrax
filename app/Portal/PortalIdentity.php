@@ -11,8 +11,12 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 /**
- * Resuelve la ficha vinculada a la cuenta. Nunca usa un employee_id enviado por el navegador.
- * El rol no abre el portal: sirve la misma cuenta de Fintrax si existe una sola ficha autorizada.
+ * Resuelve la ficha del portal. Una cuenta puede tener una ficha por empresa.
+ * Dos fichas en la misma empresa no se pueden usar. La cuenta de portal entra
+ * por el vínculo de la ficha. El resto de roles solo ve empresas a las que la
+ * cuenta ya tiene acceso. La ficha elegida vive en la sesión y se vuelve a
+ * comprobar en cada petición: un company_id del navegador no selecciona datos.
+ * Una ficha archivada o con la baja ya cumplida no se ofrece.
  *
  * Historial de establecimientos: employee_store solo guarda la asignación actual.
  * Al quitar un establecimiento se borra la fila; no hay fecha de baja ni historial
@@ -23,37 +27,93 @@ use Illuminate\Support\Collection;
  */
 class PortalIdentity
 {
+    public const SESSION_EMPLOYEE = 'portal_employee_id';
+
     public function resolve(User $user): Employee
     {
-        $employees = Employee::withoutGlobalScopes()
+        $accessible = $this->accessible($user);
+        $selectedId = (int) session(self::SESSION_EMPLOYEE, 0);
+        if ($selectedId > 0) {
+            $selected = $accessible->first(fn (Employee $employee) => (int) $employee->id === $selectedId);
+            if ($selected instanceof Employee) {
+                return $selected;
+            }
+
+            $this->forgetSelection($user);
+        }
+
+        if ($accessible->count() === 1) {
+            return $accessible->first();
+        }
+
+        if ($accessible->count() > 1) {
+            throw new PortalCompanyChoiceRequired();
+        }
+
+        throw new PortalIdentityException($this->unavailableMessage($user));
+    }
+
+    /**
+     * Fichas que el portal puede mostrar. Como mucho una por empresa.
+     *
+     * @return Collection<int, Employee>
+     */
+    public function accessible(User $user): Collection
+    {
+        return $this->eligible($user)
+            ->groupBy(fn (Employee $employee) => (int) $employee->company_id)
+            ->filter(fn (Collection $group) => $group->count() === 1)
+            ->map(fn (Collection $group) => $group->first())
+            ->sortBy('id')
+            ->values();
+    }
+
+    public function remember(User $user, Employee $employee): void
+    {
+        session([self::SESSION_EMPLOYEE => (int) $employee->id]);
+        if ($user->isPortalEmployee()) {
+            session(['company_id' => (int) $employee->company_id]);
+        }
+    }
+
+    public function forgetSelection(User $user): void
+    {
+        session()->forget(self::SESSION_EMPLOYEE);
+        if ($user->isPortalEmployee()) {
+            session()->forget('company_id');
+        }
+    }
+
+    public function unavailableMessage(User $user): string
+    {
+        $linked = Employee::withoutGlobalScopes()
             ->where('user_id', $user->id)
             ->orderBy('id')
             ->get();
 
-        if ($employees->count() !== 1) {
-            throw new PortalIdentityException(
-                $employees->isEmpty()
-                    ? 'Esta cuenta no está vinculada a una ficha de empleada.'
-                    : 'Esta cuenta no puede usarse porque está vinculada a más de una ficha.'
-            );
+        if ($linked->isEmpty()) {
+            return 'Esta cuenta no está vinculada a una ficha de empleada.';
         }
 
-        /** @var Employee $employee */
-        $employee = $employees->first();
-
-        if ($employee->trashed()) {
-            throw new PortalIdentityException('Esta ficha ya no está activa.');
+        $active = $linked->reject(fn (Employee $employee) => $employee->trashed())->values();
+        if ($active->isEmpty()) {
+            return 'Esta ficha ya no está activa.';
         }
 
-        if (! $this->companyIsAuthorized($user, $employee)) {
-            throw new PortalIdentityException('Esta cuenta no corresponde a la empresa de la ficha.');
+        $current = $active->reject(fn (Employee $employee) => $this->employmentHasEnded($employee))->values();
+        if ($current->isEmpty()) {
+            return 'El acceso al portal ha finalizado.';
         }
 
-        if ($this->employmentHasEnded($employee)) {
-            throw new PortalIdentityException('El acceso al portal ha finalizado.');
+        $companies = $current
+            ->filter(fn (Employee $employee) => $employee->company_id !== null)
+            ->groupBy(fn (Employee $employee) => (int) $employee->company_id);
+
+        if ($companies->contains(fn (Collection $group) => $group->count() > 1)) {
+            return 'Esta cuenta no puede usarse porque tiene más de una ficha en la misma empresa.';
         }
 
-        return $employee;
+        return 'Esta cuenta no corresponde a la empresa de la ficha.';
     }
 
     /**
@@ -93,12 +153,12 @@ class PortalIdentity
     }
 
     /**
-     * La ficha solo es visible si la cuenta ya puede acceder a esa empresa.
-     * No concede acceso a otra empresa por tener el portal abierto.
+     * La ficha de portal autoriza su empresa. Un rol de backoffice no entra en una
+     * empresa que su cuenta no tenga ya asignada.
      */
     private function companyIsAuthorized(User $user, Employee $employee): bool
     {
-        if ($user->isSuperAdmin()) {
+        if ($user->isSuperAdmin() || $user->isPortalEmployee()) {
             return true;
         }
 
@@ -108,6 +168,22 @@ class PortalIdentity
         }
 
         return in_array($companyId, $user->getCompanyAccessCompanyIds(), true);
+    }
+
+    /**
+     * @return Collection<int, Employee>
+     */
+    private function eligible(User $user): Collection
+    {
+        return Employee::withoutGlobalScopes()
+            ->where('user_id', $user->id)
+            ->whereNotNull('company_id')
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Employee $employee) => ! $employee->trashed()
+                && ! $this->employmentHasEnded($employee)
+                && $this->companyIsAuthorized($user, $employee))
+            ->values();
     }
 
     private function employmentHasEnded(Employee $employee): bool

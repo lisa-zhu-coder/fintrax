@@ -18,6 +18,9 @@
         <article>
             <h2>{{ $name }}</h2>
             <p>{{ $company ?: 'Empresa' }}</p>
+            @if(!empty($portalCanSwitchCompany))
+                <a class="company-switch" href="{{ route('portal.company') }}">Cambiar de empresa</a>
+            @endif
         </article>
     </section>
     <nav class="menu" aria-label="Apartados del perfil">

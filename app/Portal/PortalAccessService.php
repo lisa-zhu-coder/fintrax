@@ -123,9 +123,8 @@ class PortalAccessService
         /** @var User $user */
         $user = $users->first();
 
-        try {
-            $employee = app(PortalIdentity::class)->resolve($user);
-        } catch (PortalIdentityException) {
+        $employee = app(PortalIdentity::class)->accessible($user)->first();
+        if ($employee === null) {
             return;
         }
 
@@ -169,10 +168,17 @@ class PortalAccessService
             ]);
         }
 
-        try {
-            app(PortalIdentity::class)->resolve($user);
-        } catch (PortalIdentityException $e) {
-            throw ValidationException::withMessages(['token' => $e->getMessage()]);
+        $identity = app(PortalIdentity::class);
+        $accessible = $identity->accessible($user);
+        if ($accessible->isEmpty()) {
+            throw ValidationException::withMessages([
+                'token' => $identity->unavailableMessage($user),
+            ]);
+        }
+        if ($accessible->first(fn ($item) => (int) $item->id === (int) $employee->id) === null) {
+            throw ValidationException::withMessages([
+                'token' => 'Este enlace ya no es válido.',
+            ]);
         }
 
         if ($purpose === PortalAccessToken::PURPOSE_RECOVERY && ! $user->portalAccessIsActive()) {
@@ -377,7 +383,7 @@ class PortalAccessService
 
             if ($this->userHasEmployeeInAnotherCompany($linked->id, $employee)) {
                 throw ValidationException::withMessages([
-                    'portal' => 'Esta cuenta tiene fichas en varias empresas. Workforce Móvil todavía no permite elegir ficha. No se ha enviado la invitación ni se ha modificado la cuenta.',
+                    'portal' => 'Esta cuenta tiene fichas en varias empresas y todavía no está activada. No se ha enviado la invitación ni se ha modificado la cuenta.',
                 ]);
             }
 

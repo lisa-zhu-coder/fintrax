@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Portal;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Portal\PortalCompanyChoiceRequired;
 use App\Portal\PortalIdentity;
 use App\Portal\PortalIdentityException;
 use Illuminate\Http\Request;
@@ -54,6 +55,8 @@ class PortalSessionController extends Controller
 
         try {
             $employee = $this->identity->resolve($user);
+        } catch (PortalCompanyChoiceRequired) {
+            $employee = null;
         } catch (PortalIdentityException $e) {
             throw ValidationException::withMessages([
                 'username' => [$e->getMessage()],
@@ -63,8 +66,12 @@ class PortalSessionController extends Controller
         Auth::login($user, false);
         $request->session()->regenerate();
         \App\Http\Middleware\AuthenticatePasswordSession::storeCurrent($request);
-        if ($user->isPortalEmployee()) {
-            $request->session()->put('company_id', (int) $employee->company_id);
+        if ($employee instanceof \App\Models\Employee) {
+            $this->identity->remember($user, $employee);
+        }
+
+        if ($employee === null) {
+            return redirect()->route('portal.company');
         }
 
         if ($user->must_change_password) {
@@ -97,6 +104,8 @@ class PortalSessionController extends Controller
 
         try {
             $this->identity->resolve($user);
+        } catch (PortalCompanyChoiceRequired) {
+            return redirect()->route('portal.company');
         } catch (PortalIdentityException) {
             if ($user->isPortalEmployee()) {
                 Auth::logout();

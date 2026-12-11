@@ -593,6 +593,11 @@ Route::prefix('mi')->middleware('portal.nocache')->group(function () {
             ->name('portal.recovery.update');
     });
 
+    Route::middleware(['auth', 'active.user'])->group(function () {
+        Route::get('/empresa', [\App\Http\Controllers\Portal\PortalCompanyController::class, 'create'])->name('portal.company');
+        Route::post('/empresa', [\App\Http\Controllers\Portal\PortalCompanyController::class, 'store'])->name('portal.company.store');
+    });
+
     Route::middleware(['auth', 'active.user', 'portal.employee', 'portal.password'])->group(function () {
         Route::get('/', [\App\Http\Controllers\Portal\PortalHomeController::class, 'home'])->name('portal.home');
         Route::get('/horarios', [\App\Http\Controllers\Portal\PortalHomeController::class, 'horarios'])->name('portal.horarios');

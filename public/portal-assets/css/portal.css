@@ -1212,6 +1212,14 @@ html.dark .request-status.is-cancelled { color: #d5dee4; background: #2c3942; }
 
 .profile .list { gap: 16px; }
 
+a.company-switch {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--accent-dark);
+  font-weight: 700;
+  text-decoration: none;
+}
+
 .profile .appearance { margin-top: 24px; }
 
 .profile .appearance h2 { margin-bottom: 10px; }

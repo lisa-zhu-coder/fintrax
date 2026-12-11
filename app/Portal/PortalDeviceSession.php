@@ -77,9 +77,7 @@ class PortalDeviceSession
             return null;
         }
 
-        try {
-            app(PortalIdentity::class)->resolve($user);
-        } catch (PortalIdentityException) {
+        if (app(PortalIdentity::class)->accessible($user)->isEmpty()) {
             return null;
         }
 

@@ -9,6 +9,7 @@ use App\Models\Role;
 use App\Models\Store;
 use App\Models\User;
 use App\Portal\EmployeeUserLinkCheck;
+use App\Portal\PortalIdentity;
 use Carbon\Carbon;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -369,7 +370,7 @@ class PortalPhaseOneTest extends TestCase
         $this->post(route('portal.login.store'), [
             'username' => 'duplicada',
             'password' => 'clave-segura-1',
-        ])->assertSessionHasErrors('username');
+        ])->assertSessionHasErrors(['username' => 'Esta cuenta no puede usarse porque tiene más de una ficha en la misma empresa.']);
         $this->assertSame(2, DB::table('employees')->where('user_id', $shared->id)->count());
     }
 
@@ -398,50 +399,155 @@ class PortalPhaseOneTest extends TestCase
         session(['company_id' => $this->company->id]);
         $this->assertSame($first->id, $admin->fresh()->employeeForCompany()?->id);
 
-        foreach ([route('portal.home'), route('portal.perfil', ['employee_id' => $first->id])] as $url) {
-            $this->get($url)
-                ->assertForbidden()
-                ->assertDontSee('11111111H')
-                ->assertDontSee('22222222J');
-        }
+        $this->get(route('portal.home'))->assertRedirect(route('portal.company'));
+        $this->get(route('portal.perfil', ['employee_id' => $first->id, 'company_id' => $this->company->id]))
+            ->assertRedirect(route('portal.company'))
+            ->assertDontSee('11111111H')
+            ->assertDontSee('22222222J');
+        $this->assertSame($this->company->id, (int) session('company_id'));
+
+        $this->post(route('portal.company.store'), ['company_id' => $this->otherCompany->id])
+            ->assertRedirect(route('portal.home'));
+        $this->assertSame($this->company->id, (int) session('company_id'));
+        $this->assertSame($second->id, (int) session(PortalIdentity::SESSION_EMPLOYEE));
+        $this->get(route('portal.perfil.personal', ['employee_id' => $first->id, 'company_id' => $this->company->id]))
+            ->assertOk()
+            ->assertSee('22222222J')
+            ->assertDontSee('11111111H');
 
         auth()->logout();
         session()->flush();
         $this->post(route('portal.login.store'), [
             'username' => 'admin.dos',
             'password' => 'clave-segura-1',
-        ])->assertSessionHasErrors(['username' => 'Esta cuenta no puede usarse porque está vinculada a más de una ficha.']);
-        $this->assertGuest();
+        ])->assertRedirect(route('portal.company'));
+        $this->assertAuthenticatedAs($admin);
+        $this->get(route('portal.company'))
+            ->assertOk()
+            ->assertSee('Empresa A')
+            ->assertSee('Empresa B')
+            ->assertDontSee('11111111H')
+            ->assertDontSee('22222222J');
 
         $this->assertSame(1, User::query()->count());
         $this->assertSame($admin->id, (int) $first->fresh()->user_id);
         $this->assertSame($admin->id, (int) $second->fresh()->user_id);
     }
 
-    public function test_portal_only_account_with_files_in_two_companies_is_logged_out_safely(): void
+    public function test_portal_only_account_with_files_in_two_companies_chooses_one_company(): void
     {
         $user = $this->makeUser('portal.dos', $this->portalRole, $this->company->id, 'clave-segura-1');
-        $this->makeEmployee('Ficha A Portal', $user->id);
+        $first = $this->makeEmployee('Ficha A Portal', $user->id);
+        $first->dni = '44444444A';
+        $first->save();
         $other = $this->makeEmployee('Ficha B Portal', $user->id, null, null, $this->otherCompany);
         $other->dni = '33333333P';
         $other->save();
+        $archived = $this->makeEmployee('Ficha Archivada', $user->id, null, null, Company::create(['name' => 'Empresa C']));
+        $archived->dni = '55555555C';
+        $archived->delete();
+        $endedCompany = Company::create(['name' => 'Empresa D']);
+        $ended = $this->makeEmployee('Ficha Baja', $user->id, null, now()->subDay()->toDateString(), $endedCompany);
+        $ended->dni = '66666666D';
+        $ended->save();
+        $foreign = Company::create(['name' => 'Empresa Ajena']);
 
         $this->post(route('portal.login.store'), [
             'username' => 'portal.dos',
             'password' => 'clave-segura-1',
-        ])->assertSessionHasErrors('username');
-        $this->assertGuest();
+        ])->assertRedirect(route('portal.company'));
+        $this->assertAuthenticatedAs($user);
 
-        $this->actingAs($user)
-            ->get(route('portal.perfil', ['employee_id' => $other->id]))
-            ->assertRedirect(route('portal.login'));
-        $this->assertGuest();
+        $chooser = $this->get(route('portal.company'))->assertOk();
+        $chooser->assertSee('Empresa A')->assertSee('Empresa B');
+        $chooser->assertDontSee('Empresa C')->assertDontSee('Empresa D')->assertDontSee('Empresa Ajena');
+        $chooser->assertDontSee('44444444A')->assertDontSee('33333333P')->assertDontSee('55555555C')->assertDontSee('66666666D');
 
+        $this->from(route('portal.company'))
+            ->post(route('portal.company.store'), ['company_id' => $foreign->id])
+            ->assertRedirect(route('portal.company'))
+            ->assertSessionHasErrors('company_id');
+        $this->assertNull(session(PortalIdentity::SESSION_EMPLOYEE));
+        $this->get(route('portal.perfil.personal', ['employee_id' => $other->id, 'company_id' => $this->otherCompany->id]))
+            ->assertRedirect(route('portal.company'))
+            ->assertDontSee('33333333P')
+            ->assertDontSee('44444444A');
+
+        $this->post(route('portal.company.store'), ['company_id' => $this->company->id])
+            ->assertRedirect(route('portal.home'));
+        $this->assertSame($this->company->id, (int) session('company_id'));
+        $this->assertSame($first->id, (int) session(PortalIdentity::SESSION_EMPLOYEE));
+        $this->get(route('portal.perfil'))
+            ->assertOk()
+            ->assertSee('Cambiar de empresa')
+            ->assertSee('Empresa A')
+            ->assertDontSee('Empresa B');
+        $this->get(route('portal.perfil.personal', ['employee_id' => $other->id, 'company_id' => $this->otherCompany->id]))
+            ->assertOk()
+            ->assertSee('44444444A')
+            ->assertDontSee('33333333P');
+        $this->get(route('portal.perfil.laboral'))
+            ->assertOk()
+            ->assertSee('Empresa A')
+            ->assertDontSee('Empresa B');
+
+        $this->post(route('portal.company.store'), ['company_id' => $this->otherCompany->id])
+            ->assertRedirect(route('portal.home'));
+        $this->assertSame($this->otherCompany->id, (int) session('company_id'));
+        $this->get(route('portal.perfil.personal'))
+            ->assertOk()
+            ->assertSee('33333333P')
+            ->assertDontSee('44444444A');
+
+        auth()->logout();
+        session()->flush();
         $this->post('/login', [
             'username' => 'portal.dos',
             'password' => 'clave-segura-1',
-        ])->assertSessionHasErrors('username');
-        $this->assertGuest();
+        ])->assertRedirect(route('portal.company'));
+        $this->get('/dashboard')->assertForbidden();
+        $this->assertAuthenticatedAs($user);
+        auth()->logout();
+        session()->flush();
+
+        $this->post(route('portal.login.store'), [
+            'username' => 'portal.dos',
+            'password' => 'clave-segura-1',
+        ])->assertRedirect(route('portal.company'));
+        $this->post(route('portal.company.store'), ['company_id' => $this->otherCompany->id]);
+        $other->delete();
+        $this->get(route('portal.perfil.personal'))
+            ->assertOk()
+            ->assertSee('44444444A')
+            ->assertDontSee('33333333P');
+        $this->assertSame($first->id, (int) session(PortalIdentity::SESSION_EMPLOYEE));
+        $this->get(route('portal.perfil'))->assertDontSee('Cambiar de empresa');
+    }
+
+    public function test_duplicate_in_one_company_still_allows_the_other_company(): void
+    {
+        $user = $this->makeUser('mixta', $this->portalRole, $this->company->id);
+        $this->makeEmployee('Ficha Uno', $user->id);
+        $this->makeEmployee('Ficha Dos', $user->id);
+        $valid = $this->makeEmployee('Ficha Valida', $user->id, null, null, $this->otherCompany);
+        $valid->dni = '77777777G';
+        $valid->save();
+
+        $this->post(route('portal.login.store'), [
+            'username' => 'mixta',
+            'password' => 'clave-segura-1',
+        ])->assertRedirect(route('portal.home'));
+        $this->assertAuthenticatedAs($user);
+        $this->get(route('portal.perfil.personal'))
+            ->assertOk()
+            ->assertSee('77777777G')
+            ->assertDontSee('Ficha Uno')
+            ->assertDontSee('Ficha Dos');
+        $this->from(route('portal.perfil'))
+            ->post(route('portal.company.store'), ['company_id' => $this->company->id])
+            ->assertRedirect(route('portal.perfil'))
+            ->assertSessionHasErrors('company_id');
+        $this->assertSame($valid->id, (int) session(PortalIdentity::SESSION_EMPLOYEE));
     }
 
     public function test_invitations_link_files_of_other_companies_without_new_accounts(): void

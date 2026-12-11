@@ -23,8 +23,11 @@ class RestorePortalDeviceSession
             if ($user) {
                 Auth::login($user, false);
                 AuthenticatePasswordSession::storeCurrent($request);
-                $employee = app(\App\Portal\PortalIdentity::class)->resolve($user);
-                $request->session()->put('company_id', (int) $employee->company_id);
+                $identity = app(\App\Portal\PortalIdentity::class);
+                $accessible = $identity->accessible($user);
+                if ($accessible->count() === 1) {
+                    $identity->remember($user, $accessible->first());
+                }
             }
         }
 

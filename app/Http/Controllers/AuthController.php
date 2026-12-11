@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Middleware\AuthenticatePasswordSession;
 use App\Models\User;
+use App\Portal\PortalCompanyChoiceRequired;
 use App\Portal\PortalIdentity;
 use App\Portal\PortalIdentityException;
 use Illuminate\Http\Request;
@@ -73,8 +74,11 @@ class AuthController extends Controller
         AuthenticatePasswordSession::storeCurrent($request);
 
         if ($user->isPortalEmployee()) {
+            $identity = app(PortalIdentity::class);
             try {
-                $employee = app(PortalIdentity::class)->resolve($user);
+                $employee = $identity->resolve($user);
+            } catch (PortalCompanyChoiceRequired) {
+                return redirect()->route('portal.company');
             } catch (PortalIdentityException $e) {
                 Auth::logout();
                 $request->session()->invalidate();
@@ -85,7 +89,7 @@ class AuthController extends Controller
                 ]);
             }
 
-            session(['company_id' => (int) $employee->company_id]);
+            $identity->remember($user, $employee);
 
             return redirect()->to($user->must_change_password
                 ? route('portal.password.edit')
